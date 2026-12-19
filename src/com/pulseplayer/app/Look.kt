@@ -1,0 +1,448 @@
+package com.pulseplayer.app
+
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.LruCache
+import android.view.PixelCopy
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Test switch: adb shell am start -n com.pulseplayer.app/.MainActivity --ez tv true */
+var forceTv = false
+
+fun isTv(ctx: Context): Boolean = forceTv ||
+    ctx.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+
+/** Content runs behind fully transparent system bars; [dark] chooses light or dark clock and icons. */
+fun ComponentActivity.edgeToEdge(dark: Boolean = true) {
+    val clear = android.graphics.Color.TRANSPARENT
+    val bars = if (dark) SystemBarStyle.dark(clear) else SystemBarStyle.light(clear, clear)
+    enableEdgeToEdge(bars, bars)
+    if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+}
+
+// ---------------------------------------------------------------- colours: plain black or plain white, one warm accent, no gradients
+
+class Palette(
+    val dark: Boolean, val ink: Color, val raised: Color, val raisedMore: Color, val paper: Color, val quiet: Color, val accentText: Color, val chip: Color,
+    val paneTint: Color, val panePlain: Color, val rim: Color, val barTint: Color, val container: Color, val onContainer: Color
+)
+private val Night = Palette(true, Color.Black, Color(0xFF171717), Color(0xFF262626), Color.White, Color(0xFFA8A8A8), Color(0xFFFFB877), Color(0x24FFFFFF), Color(0x94141414), Color(0xF21A1A1A), Color(0x26FFFFFF), Color(0x85262626), Color(0xFF55340F), Color(0xFFFFDCBD))
+private val Day = Palette(false, Color.White, Color(0xFFF4F4F4), Color(0xFFE6E6E6), Color(0xFF111111), Color(0xFF636363), Color(0xFF8F4B00), Color(0x14000000), Color(0x94FFFFFF), Color(0xF7F4F4F4), Color(0x1A000000), Color(0x94ECECEC), Color(0xFFFFDCBD), Color(0xFF5C3000))
+private val LocalPalette = staticCompositionLocalOf { Night }
+
+val palette: Palette @Composable get() = LocalPalette.current
+val Ink: Color @Composable get() = palette.ink
+val Raised: Color @Composable get() = palette.raised
+val RaisedMore: Color @Composable get() = palette.raisedMore
+val Paper: Color @Composable get() = palette.paper
+val Quiet: Color @Composable get() = palette.quiet
+val AccentText: Color @Composable get() = palette.accentText
+val Glow = Color(0xFFFFB877)
+val OnGlow = Color(0xFF2E1700)
+
+val themeNames = listOf("System", "Light", "Dark")
+/** TVs often report "light" although their own menus are dark, so there "System" means dark. */
+@Composable
+fun wantsDark(tv: Boolean): Boolean = when (Prefs.theme) { 1 -> false; 2 -> true; else -> tv || androidx.compose.foundation.isSystemInDarkTheme() }
+
+@Composable
+fun AppTheme(dark: Boolean = true, content: @Composable () -> Unit) {
+    val p = if (dark) Night else Day
+    val base = if (dark) darkColorScheme() else androidx.compose.material3.lightColorScheme()
+    CompositionLocalProvider(LocalPalette provides p) {
+        MaterialTheme(
+            base.copy(
+                primary = p.accentText, onPrimary = if (dark) OnGlow else Color.White, background = p.ink, surface = p.ink,
+                surfaceContainer = p.raised, surfaceContainerHigh = p.raisedMore, surfaceContainerHighest = p.raisedMore, onSurface = p.paper, onSurfaceVariant = p.quiet
+            ), content = content
+        )
+    }
+}
+
+// ---------------------------------------------------------------- frosted glass
+
+/** Something that can paint the blurred picture behind a pane whose top left corner is at [at] on the screen. */
+interface FrostSource {
+    val overVideo: Boolean
+    fun DrawScope.paint(at: Offset, blur: GraphicsLayer): Boolean
+}
+
+val LocalFrost = staticCompositionLocalOf<FrostSource?> { null }
+
+/** A floating pane: frosted when the user wants it and there is something to blur, plain dark otherwise. */
+fun Modifier.pane(shape: Shape, solid: Color? = null): Modifier = composed {
+    val source = LocalFrost.current
+    val colors = palette
+    val plain = solid ?: colors.panePlain
+    if (!Prefs.frosted || source == null) return@composed clip(shape).background(plain)
+    var at by remember { mutableStateOf(Offset.Zero) }
+    val blur = rememberGraphicsLayer()
+    clip(shape).onGloballyPositioned { at = it.positionInRoot() }
+        .drawBehind {
+            val painted = with(source) { paint(at, blur) }
+            drawRect(if (!painted) plain else if (source.overVideo) colors.paneTint else colors.barTint)
+        }
+        .border(0.7.dp, colors.rim, shape)
+}
+
+/** Blurs a Compose page behind floating bars (Android 12 and newer; older versions get the plain tint). */
+class PageFrost(val page: GraphicsLayer, private val back: Color) : FrostSource {
+    override val overVideo = false
+    override fun DrawScope.paint(at: Offset, blur: GraphicsLayer): Boolean {
+        if (Build.VERSION.SDK_INT < 31) return false
+        blur.renderEffect = remembered(24.dp.toPx())
+        blur.record(size = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))) {
+            drawRect(back)
+            translate(-at.x, -at.y) { drawLayer(page) }
+        }
+        drawLayer(blur)
+        return true
+    }
+    private var effect: androidx.compose.ui.graphics.RenderEffect? = null
+    @androidx.annotation.RequiresApi(31)
+    private fun remembered(r: Float) = effect ?: RenderEffect.createColorFilterEffect(
+        ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.7f) }), RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+    ).asComposeRenderEffect().also { effect = it }
+}
+
+/** Marks the page that [PageFrost] blurs. */
+fun Modifier.behindGlass(layer: GraphicsLayer): Modifier = drawWithContent {
+    layer.record { this@drawWithContent.drawContent() }
+    drawLayer(layer)
+}
+
+/**
+ * The video is drawn by the display hardware, so Compose cannot blur it. A tiny copy of the picture (64 pixels wide) is
+ * taken a few times a second while controls are visible; stretched, it is the frosted glass and costs almost nothing.
+ */
+class VideoFrost : FrostSource {
+    override val overVideo = true
+    private var image by mutableStateOf<ImageBitmap?>(null)
+    private var screen by mutableStateOf(Size.Zero)
+    private var engine: Engine? = null
+    private var every = 0L
+    private val main = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("frost").apply { start() }
+    private val worker = Handler(thread.looper)
+    private val saturate = ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(1.15f) })
+
+    fun follow(e: Engine?) { engine = e; image = null }
+
+    /** [interval] 0 = one copy only, for TVs with little to spare. */
+    fun run(visible: Boolean, interval: Long) {
+        main.removeCallbacks(copy)
+        every = interval
+        if (visible && Prefs.frosted) main.post(copy)
+    }
+
+    private val copy = object : Runnable {
+        override fun run() {
+            val s = engine?.surface ?: return
+            val host = s.parent as? android.view.View ?: return
+            if (s.width < 2 || s.height < 2 || s.holder.surface?.isValid != true) { main.postDelayed(this, 200); return }
+            val bmp = Bitmap.createBitmap(64, (64 * s.height / s.width).coerceIn(8, 128), Bitmap.Config.ARGB_8888)
+            val size = Size(s.width.toFloat(), s.height.toFloat())
+            val around = Size(host.width.toFloat(), host.height.toFloat())
+            runCatching {
+                PixelCopy.request(s, bmp, { result ->
+                    if (result != PixelCopy.SUCCESS) return@request
+                    // The whole screen in miniature: black, the video in the middle, then blurred, so the video's edge is soft too
+                    val mini = Bitmap.createBitmap(64, (64 * around.height / around.width).toInt().coerceIn(8, 150), Bitmap.Config.ARGB_8888)
+                    val k = 64 / around.width
+                    val w = size.width * k; val h = size.height * k
+                    android.graphics.Canvas(mini).apply {
+                        drawColor(android.graphics.Color.BLACK)
+                        val x = (mini.width - w) / 2; val y = (mini.height - h) / 2
+                        drawBitmap(bmp, null, android.graphics.RectF(x, y, x + w, y + h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    }
+                    soften(mini)
+                    val done = mini.asImageBitmap()
+                    main.post { image = done; screen = around }
+                }, worker)
+            }
+            if (every > 0) main.postDelayed(this, every)
+        }
+    }
+
+    /** Three passes of a box blur are close to a Gaussian one. */
+    private fun soften(b: Bitmap) {
+        val w = b.width; val h = b.height
+        var a = IntArray(w * h); b.getPixels(a, 0, w, 0, 0, w, h)
+        var o = IntArray(w * h)
+        fun pass(n: Int, m: Int, index: (Int, Int) -> Int) {
+            for (j in 0 until m) for (i in 0 until n) {
+                var r = 0; var g = 0; var bl = 0
+                for (k in -2..2) { val c = a[index((i + k).coerceIn(0, n - 1), j)]; r += c shr 16 and 255; g += c shr 8 and 255; bl += c and 255 }
+                o[index(i, j)] = -0x1000000 or (r / 5 shl 16) or (g / 5 shl 8) or bl / 5
+            }
+            val t = a; a = o; o = t
+        }
+        repeat(3) { pass(w, h) { i, j -> j * w + i }; pass(h, w) { i, j -> i * w + j } }
+        b.setPixels(a, 0, w, 0, 0, w, h)
+    }
+
+    override fun DrawScope.paint(at: Offset, blur: GraphicsLayer): Boolean {
+        val img = image ?: return false
+        drawImage(
+            img, dstOffset = IntOffset(-at.x.toInt(), -at.y.toInt()), dstSize = IntSize(screen.width.toInt(), screen.height.toInt()),
+            filterQuality = FilterQuality.Medium, colorFilter = saturate
+        )
+        return true
+    }
+
+    fun stop() { main.removeCallbacks(copy); thread.quitSafely() }
+}
+
+// ---------------------------------------------------------------- pictures
+
+/** Small frames for the seek preview. Only the newest wish is worked on. */
+class Previews(private val ctx: Context) {
+    var frame by mutableStateOf<ImageBitmap?>(null); private set
+    private val main = Handler(Looper.getMainLooper())
+    private val thread = HandlerThread("previews").apply { start() }
+    private val worker = Handler(thread.looper)
+    private val cache = LruCache<Long, ImageBitmap>(80)
+    private var reader: MediaMetadataRetriever? = null // only touched on the worker
+    @Volatile private var path = ""
+    @Volatile private var wanted = -1L
+
+    fun open(p: String) {
+        path = p; wanted = -1; frame = null
+        worker.post { cache.evictAll(); drop() }
+    }
+    private fun drop() { runCatching { reader?.release() }; reader = null; opened = "" }
+    private var opened = ""
+
+    fun want(ms: Long) {
+        val slot = ms / 1000
+        if (slot == wanted) return
+        wanted = slot
+        worker.post { load(slot) }
+    }
+
+    private fun load(slot: Long) {
+        if (slot != wanted || path.startsWith("http")) return
+        val source = path
+        val image = cache.get(slot) ?: runCatching {
+            if (opened != source) {
+                drop(); opened = source
+                val r = MediaMetadataRetriever()
+                runCatching { if (source.startsWith("/")) r.setDataSource(source) else r.setDataSource(ctx, Uri.parse(source)) }
+                    .onSuccess { reader = r }.onFailure { r.release() }
+            }
+            val us = slot * 1_000_000
+            val b = reader?.let {
+                if (Build.VERSION.SDK_INT >= 27) it.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
+                else it.getFrameAtTime(us)?.let { f -> Bitmap.createScaledBitmap(f, 320, 320 * f.height / f.width, true) }
+            }
+            b?.asImageBitmap()?.also { cache.put(slot, it) }
+        }.getOrNull()
+        main.post { if (source == path && image != null) frame = image }
+    }
+
+    fun close() { worker.post { drop() }; thread.quitSafely() }
+}
+
+object Thumbs {
+    /** One at a time: a 2 GB TV must not decode several frames at once. */
+    private val worker = Dispatchers.IO.limitedParallelism(1)
+    private val memory = object : LruCache<String, Bitmap>(24 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
+
+    fun ready(path: String): Bitmap? = memory.get(path)
+    suspend fun get(ctx: Context, path: String): Bitmap? = memory.get(path) ?: withContext(worker) { load(ctx, path) }?.also { memory.put(path, it) }
+
+    private fun load(ctx: Context, path: String): Bitmap? {
+        if (!path.startsWith("/")) return null
+        val src = File(path)
+        val cache = File(ctx.cacheDir, "thumb-${path.hashCode()}-${src.length()}.jpg")
+        if (cache.exists()) return if (cache.length() == 0L) null else BitmapFactory.decodeFile(cache.path)
+        val r = MediaMetadataRetriever()
+        val bmp = runCatching {
+            r.setDataSource(path)
+            val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            val at = minOf(ms / 10, 300_000) * 1000
+            if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640) else r.getFrameAtTime(at)
+        }.getOrNull()
+        runCatching { r.release() }
+        // An empty file remembers "no picture", so the failed attempt is not repeated
+        runCatching { cache.outputStream().use { o -> bmp?.compress(Bitmap.CompressFormat.JPEG, 82, o) } }
+        return bmp
+    }
+}
+
+@Composable
+fun rememberThumb(path: String?): Bitmap? {
+    val ctx = LocalContext.current
+    return produceState(path?.let { Thumbs.ready(it) }, path) {
+        if (path == null) { value = null; return@produceState }
+        value = Thumbs.ready(path) ?: run { delay(120); Thumbs.get(ctx, path) } // scrolling past quickly starts no work
+    }.value
+}
+
+@Composable
+fun Thumb(path: String, modifier: Modifier) {
+    val bmp = rememberThumb(path)
+    Box(modifier.background(RaisedMore), contentAlignment = Alignment.Center) {
+        if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Icon(painterResource(R.drawable.ic_movie), null, Modifier.size(26.dp), tint = Quiet)
+    }
+}
+
+// ---------------------------------------------------------------- small shared pieces
+
+/** The item may not be laid out in the first frame, and requesting too early throws. */
+suspend fun FocusRequester.requestFocusSafely() {
+    repeat(10) {
+        withFrameNanos { }
+        if (runCatching { requestFocus() }.isSuccess) return
+    }
+}
+
+/** Frame above the seek bar, with the time; it follows the finger and stays inside the screen. */
+@Composable
+fun SeekPreview(p: PlayerActivity, width: Dp, modifier: Modifier = Modifier) {
+    val at = p.seekTarget ?: return
+    val fraction = if (p.duration > 0) at.toFloat() / p.duration else 0f
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val x = (maxWidth * fraction - width / 2).coerceIn(0.dp, (maxWidth - width).coerceAtLeast(0.dp))
+        Column(Modifier.offset(x = x).width(width), horizontalAlignment = Alignment.CenterHorizontally) {
+            p.previews.frame?.let {
+                Image(it, null, Modifier.fillMaxWidth().heightIn(max = width).aspectRatio((it.width.toFloat() / it.height).coerceAtLeast(0.6f))
+                    .clip(RoundedCornerShape(14.dp)).border(1.5.dp, Color(0xCCFFFFFF), RoundedCornerShape(14.dp)), contentScale = ContentScale.Crop)
+            }
+            Text(formatTime(at), Modifier.padding(top = 6.dp), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Thin track that thickens while it is used. */
+@Composable
+fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark: Float? = null) {
+    val colors = palette
+    val thick by androidx.compose.animation.core.animateDpAsState(if (active) 8.dp else 3.dp, label = "track")
+    Canvas(modifier.fillMaxWidth().height(20.dp)) {
+        val h = thick.toPx(); val y = (size.height - h) / 2; val r = CornerRadius(h / 2)
+        val w = size.width * fraction.coerceIn(0f, 1f)
+        drawRoundRect(colors.paper.copy(alpha = 0.28f), Offset(0f, y), Size(size.width, h), r)
+        drawRoundRect(Glow, Offset(0f, y), Size(w, h), r)
+        if (mark != null) drawRoundRect(colors.paper, Offset(size.width * mark - 1.dp.toPx(), center.y - 6.dp.toPx()), Size(2.dp.toPx(), 12.dp.toPx()), CornerRadius(2f))
+        drawCircle(if (colors.dark) Color.White else colors.accentText, if (active) 7.dp.toPx() else 5.dp.toPx(), Offset(w.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), center.y))
+    }
+}
+
+/** Touch slider. [mark] shows a special value such as 100 %. */
+@Composable
+fun TouchSlider(value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier = Modifier, mark: Float? = null, onChange: (Float) -> Unit) {
+    val change by rememberUpdatedState(onChange)
+    var held by remember { mutableStateOf(false) }
+    val span = range.endInclusive - range.start
+    Box(modifier.height(40.dp).pointerInput(range) {
+        awaitEachGesture {
+            var x = awaitFirstDown().also { it.consume() }.position.x
+            held = true
+            do {
+                change(range.start + span * (x / size.width).coerceIn(0f, 1f))
+                val e = awaitPointerEvent()
+                e.changes.forEach { it.consume() }
+                x = e.changes.first().position.x
+            } while (e.changes.any { it.pressed })
+            held = false
+        }
+    }, contentAlignment = Alignment.Center) { Track((value - range.start) / span, held, mark = mark?.let { (it - range.start) / span }) }
+}
+
+val subtitleColors = listOf("White" to 0xFFFFFFFF, "Yellow" to 0xFFFFE94D, "Green" to 0xFF8CF58C, "Cyan" to 0xFF80E8FF, "Pink" to 0xFFFFB0C8, "Grey" to 0xFFBDBDBD)
+val edgeNames = listOf("None", "Outline", "Shadow")
+val decodingNames = listOf("Automatic", "Power saving", "Plays everything")
+val decodingHelp = listOf(
+    "Best for almost everyone. Uses the video chip and changes the method by itself when a file needs it.",
+    "Always uses the video chip. Saves battery, but some files will not open.",
+    "Opens unusual files and styled subtitles. Uses more battery and may stutter in 4K."
+)
+const val CREDITS = "Built with mpv, FFmpeg and AndroidX Media3. Pulse Player is free software under the GNU GPL 3.0. Source code: github.com/SudhanLezDo/pulse-player"
+
+fun <T> cycle(all: List<T>, now: T, by: Int): T = all[((all.indexOf(now).coerceAtLeast(0)) + by + all.size) % all.size]
+fun delayText(ms: Long) = if (ms == 0L) "None" else "%+.2f s".format(ms / 1000f)
+fun speedText(v: Float) = (if (v * 100 % 10 < 0.5f) "%.1f" else "%.2f").format(v) + "×"
+fun sizeText(b: Long) = if (b >= 1_000_000_000) "%.1f GB".format(b / 1e9) else if (b >= 10_000_000) "${b / 1_000_000} MB" else "%.1f MB".format(b / 1e6)
+/** "Big.Buck.Bunny.2008.720p" reads better as "Big Buck Bunny 2008". */
+fun niceName(raw: String): String = VideoName.parse(raw).text
+fun folderName(path: String): String = if (path.trimEnd('/') == "/storage/emulated/0") "Internal storage" else path.trimEnd('/').substringAfterLast('/')
+fun qualityText(h: Int) = when { h >= 2000 -> "4K"; h >= 1400 -> "1440p"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h > 0 -> "${h}p"; else -> null }
+
+/** Extra facts under an online subtitle. */
+fun subtitleNotes(s: OnlineSub) = listOfNotNull(
+    if (s.exactMatch) "Exact match" else null, if (Prefs.subLanguage == "all") OnlineSubs.languageLabel(s.language) else null,
+    if (s.machineMade) "Machine translated" else null, if (s.hearingImpaired) "With sound descriptions" else null, "${s.downloads} downloads"
+).joinToString(" · ")

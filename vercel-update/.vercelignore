@@ -1,0 +1,4 @@
+.vercel
+address.txt
+*.bak
+.env*

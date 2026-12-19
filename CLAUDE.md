@@ -1,0 +1,14 @@
+# Pulse Player
+Android TV / Google TV / phone video player (Kotlin, Compose), package `com.pulseplayer.app`.
+
+- `Engine.kt`: `ExoEngine` (TV's video chip, default) and `MpvEngine` (automatic fallback when the chip cannot decode a track or open the file).
+- `PlayerActivity.kt`: playback state, picture size (`changeZoom`, `place`), live seeking (`scrubTo` / `endScrub`), 0-200% volume, remote keys.
+- Two interfaces, never one layout for both: `PhonePlayer.kt` + `PhoneHome.kt` (touch), `TvPlayer.kt` + `TvHome.kt` (remote). `isTv()` picks one.
+- `Look.kt`: colours, frosted glass (`Modifier.pane`; `PageFrost` blurs Compose pages, `VideoFrost` stretches a tiny PixelCopy of the video), seek preview frames, thumbnails.
+- `MainActivity.kt`: permission and start. `Data.kt`: settings, resume, zoom memory, fonts, file browsing. `Update.kt`: in-app update.
+- User's rules: the picture always stays centred (no panning); no engine names such as ExoPlayer or mpv in the interface (credits only); small, simple controls; transparent navigation bar; plain black or white background by theme, no gradients.
+- `OnlineSubs.kt`: OpenSubtitles.com search and download. Saves `<video>.<lang>.srt` beside the video; falls back to app storage when the folder is read-only. Key in git-ignored `opensubtitles-key.txt`.
+- Zoom: 100% = size given by the picture shape; 25-400% in 1% steps, centred; saved per video or per folder.
+- Never add another FFmpeg-based library (e.g. nextlib): its `libavcodec.so` clashes with libmpv's. libmpv binaries are GPL-3.0: sharing the app publicly means sharing its source.
+- Test hardware: TCL 65Q6C (MT9653, Android 14) and Vu TV (MT9632, Android 11, 32-bit, 2 GB RAM; the weaker one).
+- Build `./build-apk.sh`, release `./release.sh "<notes>"`. Signing key `pulseplayer-signing.p12` + Keychain item "PulsePlayer signing key". Never replace the key: installed apps could no longer update.

@@ -1,0 +1,98 @@
+package com.pulseplayer.app
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/** In-app update: version.json next to the APK on the update site says what the newest version is. */
+object Update {
+    data class Info(val code: Int, val name: String, val notes: String, val apkUrl: String, val sha256: String)
+
+    var available by mutableStateOf<Info?>(null); private set
+    var status by mutableStateOf(""); private set
+    private var busy = false
+    private var checkedAt = 0L
+
+    private fun connect(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 10_000; readTimeout = 20_000; useCaches = false
+    }
+
+    suspend fun check(force: Boolean) {
+        val base = BuildConfig.UPDATE_BASE
+        if (base.isEmpty()) { if (force) status = "Updates are not set up yet"; return }
+        if (busy || (!force && System.currentTimeMillis() - checkedAt < 6 * 3600_000L)) return
+        if (force) status = "Checking…"
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val j = JSONObject(connect("$base/version.json?t=${System.currentTimeMillis()}").inputStream.bufferedReader().use { it.readText() })
+                Info(j.getInt("versionCode"), j.getString("versionName"), j.optString("notes"), base + j.getString("apkUrl"), j.getString("sha256"))
+            }
+        }.onSuccess {
+            checkedAt = System.currentTimeMillis()
+            available = it.takeIf { i -> i.code > BuildConfig.VERSION_CODE }
+            status = if (available == null) "Up to date" else "Version ${it.name} is ready"
+        }.onFailure { if (force) status = "Could not check for updates" }
+    }
+
+    suspend fun install(ctx: Context) {
+        val info = available ?: return
+        if (busy) return
+        if (!ctx.packageManager.canRequestPackageInstalls()) {
+            status = "Allow Pulse Player to install apps, then try again"
+            runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))) }
+            return
+        }
+        busy = true
+        try {
+            val apk = withContext(Dispatchers.IO) { download(ctx, info) }
+            status = "Opening the installer…"
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            status = "Update failed: ${e.message}"
+        } finally {
+            busy = false
+        }
+    }
+
+    private fun download(ctx: Context, info: Info): File {
+        val dir = File(ctx.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
+        val file = File(dir, "PulsePlayer.apk")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val c = connect(info.apkUrl)
+        val total = c.contentLengthLong
+        c.inputStream.use { input ->
+            file.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                var done = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n); digest.update(buf, 0, n)
+                    done += n
+                    status = if (total > 0) "Downloading ${done * 100 / total}%" else "Downloading ${done / 1_000_000} MB"
+                }
+            }
+        }
+        val sum = digest.digest().joinToString("") { "%02x".format(it) }
+        check(sum.equals(info.sha256, ignoreCase = true)) { "the download is damaged" }
+        return file
+    }
+}

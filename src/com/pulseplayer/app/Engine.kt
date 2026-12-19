@@ -1,0 +1,469 @@
+package com.pulseplayer.app
+
+import android.content.Context
+import android.graphics.Color
+import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.widget.FrameLayout
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
+import dev.jdtech.mpv.MPVLib
+import java.io.File
+import java.util.Locale
+import kotlin.math.log2
+
+enum class TrackType { AUDIO, SUBTITLE }
+data class Track(val type: TrackType, val id: String, val label: String, val selected: Boolean)
+
+/** Size of the centred picture and of the screen, in pixels. */
+data class Picture(val w: Float, val h: Float, val viewW: Float, val viewH: Float)
+
+interface EngineListener {
+    fun onPlayState()
+    fun onTracks()
+    fun onVideo(width: Float, height: Float, fps: Float)
+    fun onEnded()
+    fun onFail(message: String)
+}
+
+interface Engine {
+    val surface: SurfaceView
+    /** The surface is exactly the picture; otherwise it fills the screen with the picture inside. */
+    val surfaceIsPicture: Boolean
+    /** The last seek has reached the screen, so the next one may be sent. */
+    val settled: Boolean
+    val position: Long
+    val duration: Long
+    val playing: Boolean      // the user wants it to play
+    val buffering: Boolean
+    val tracks: List<Track>
+    val supportsAudioDelay: Boolean
+    fun open(uri: String, startMs: Long, subtitles: List<File>)
+    fun setPlaying(play: Boolean)
+    /** [rough] jumps to the nearest key frame, which is much quicker. */
+    fun seekTo(ms: Long, rough: Boolean = false)
+    /** While on, every [seekTo] shows a frame; sound is off. */
+    fun setScrubbing(on: Boolean)
+    fun setSpeed(speed: Float)
+    fun setBoost(percent: Int)           // 100 = normal, 200 = double
+    fun setSubtitleDelay(ms: Long)
+    fun setAudioDelay(ms: Long)
+    fun select(type: TrackType, id: String?)
+    fun applySubtitleStyle()
+    fun place(p: Picture)
+    fun release()
+}
+
+private fun languageName(code: String?): String? =
+    code?.takeIf { it.isNotBlank() && it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
+
+// ---------------------------------------------------------------- ExoPlayer: the TV's own video chip
+
+@OptIn(UnstableApi::class)
+class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineListener) : Engine {
+    override val surfaceIsPicture = true
+    override val supportsAudioDelay = false
+
+    @Volatile private var subDelayUs = 0L
+    override val surface = SurfaceView(ctx)
+    private val subs = SubtitleView(ctx)
+    private var enhancer: LoudnessEnhancer? = null
+    private var boost = 100
+    private var failed = false
+    private val player: ExoPlayer
+
+    init {
+        val match = FrameLayout.LayoutParams.MATCH_PARENT
+        host.addView(surface, FrameLayout.LayoutParams(match, match, android.view.Gravity.CENTER))
+        host.addView(subs, FrameLayout.LayoutParams(match, match))
+        val renderers = object : DefaultRenderersFactory(ctx) {
+            override fun buildTextRenderers(
+                context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>
+            ) { out.add(DelayedText(TextRenderer(output, outputLooper)) { subDelayUs }) }
+        }.setEnableDecoderFallback(true)
+        player = ExoPlayer.Builder(ctx, renderers)
+            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
+            ).build()
+        player.setVideoSurfaceView(surface)
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (failed) return
+                listener.onPlayState()
+                if (state == Player.STATE_ENDED) listener.onEnded()
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = listener.onPlayState()
+            override fun onVideoSizeChanged(v: VideoSize) {
+                if (v.width > 0) listener.onVideo(v.width * v.pixelWidthHeightRatio, v.height.toFloat(), player.videoFormat?.frameRate ?: 0f)
+            }
+            override fun onCues(g: CueGroup) = subs.setCues(g.cues)
+            override fun onAudioSessionIdChanged(id: Int) { enhancer?.release(); enhancer = null; setBoost(boost) }
+            override fun onPlayerError(e: PlaybackException) = fail(e.errorCodeName)
+            override fun onTracksChanged(t: Tracks) {
+                // The chip cannot decode this picture or sound (for example DTS): hand over to mpv
+                for (type in listOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO)) {
+                    val groups = t.groups.filter { it.type == type }
+                    if (groups.isNotEmpty() && groups.none { it.isSupported }) return fail("unsupported track")
+                }
+                listener.onTracks()
+            }
+        })
+        applySubtitleStyle()
+    }
+
+    private fun fail(message: String) {
+        if (failed) return
+        failed = true
+        listener.onFail(message)
+    }
+
+    override val position get() = player.currentPosition
+    override val duration get() = player.duration.let { if (it == C.TIME_UNSET) 0 else it }
+    override val playing get() = player.playWhenReady && player.playbackState != Player.STATE_ENDED
+    override val buffering get() = player.playbackState == Player.STATE_BUFFERING
+
+    override val tracks: List<Track>
+        get() {
+            val out = ArrayList<Track>()
+            player.currentTracks.groups.forEachIndexed { gi, g ->
+                val type = when (g.type) {
+                    C.TRACK_TYPE_AUDIO -> TrackType.AUDIO
+                    C.TRACK_TYPE_TEXT -> TrackType.SUBTITLE
+                    else -> return@forEachIndexed
+                }
+                for (i in 0 until g.length) if (g.isTrackSupported(i)) {
+                    out += Track(type, "$gi:$i", label(g.getTrackFormat(i), out.count { it.type == type } + 1), g.isTrackSelected(i))
+                }
+            }
+            return out
+        }
+
+    private fun label(f: Format, n: Int): String {
+        val channels = when (f.channelCount) { 1 -> "Mono"; 2 -> "Stereo"; 6 -> "5.1"; 8 -> "7.1"; else -> null }
+        val codec = f.sampleMimeType?.takeIf { MimeTypes.isAudio(it) }?.substringAfter('/')?.uppercase()
+        return listOfNotNull(languageName(f.language), f.label, codec, channels).distinct().joinToString(" · ").ifBlank { "Track $n" }
+    }
+
+    override fun open(uri: String, startMs: Long, subtitles: List<File>) {
+        val configs = subtitles.mapNotNull { f ->
+            val mime = when (f.extension.lowercase()) {
+                "srt" -> MimeTypes.APPLICATION_SUBRIP
+                "ass", "ssa" -> MimeTypes.TEXT_SSA
+                "vtt" -> MimeTypes.TEXT_VTT
+                "ttml" -> MimeTypes.APPLICATION_TTML
+                else -> return@mapNotNull null
+            }
+            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f)).setMimeType(mime).setLabel(f.name)
+                .setSelectionFlags(if (f == subtitles.first()) C.SELECTION_FLAG_DEFAULT else 0).build()
+        }
+        val parsed = if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri)
+        player.setMediaItem(MediaItem.Builder().setUri(parsed).setSubtitleConfigurations(configs).build(), startMs)
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    override fun setPlaying(play: Boolean) { player.playWhenReady = play }
+    override fun seekTo(ms: Long, rough: Boolean) {
+        player.setSeekParameters(if (rough) androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC else androidx.media3.exoplayer.SeekParameters.EXACT)
+        player.seekTo(ms)
+    }
+    override val settled get() = player.playbackState == Player.STATE_READY
+    override fun setScrubbing(on: Boolean) = player.setScrubbingModeEnabled(on)
+    override fun setSpeed(speed: Float) = player.setPlaybackSpeed(speed)
+
+    override fun setBoost(percent: Int) {
+        boost = percent
+        if (percent <= 100 && enhancer == null) return
+        runCatching {
+            val e = enhancer ?: LoudnessEnhancer(player.audioSessionId).also { enhancer = it }
+            e.setTargetGain((2000 * log2(percent / 100f) * 0.301f).toInt().coerceAtLeast(0)) // millibels
+            e.enabled = percent > 100
+        }
+    }
+
+    override fun setSubtitleDelay(ms: Long) {
+        subDelayUs = ms * 1000
+        player.seekTo(player.currentPosition) // redraw the current line with the new timing
+    }
+    override fun setAudioDelay(ms: Long) {}
+
+    override fun select(type: TrackType, id: String?) {
+        val c = if (type == TrackType.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
+        val b = player.trackSelectionParameters.buildUpon().clearOverridesOfType(c).setTrackTypeDisabled(c, id == null)
+        if (id != null) {
+            val (g, i) = id.split(":").map { it.toInt() }
+            player.currentTracks.groups.getOrNull(g)?.let { b.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, i)) }
+        }
+        player.trackSelectionParameters = b.build()
+    }
+
+    override fun applySubtitleStyle() = styleSubtitles(subs)
+
+    /** The TV's display hardware does the scaling, so zooming costs no extra decoding or GPU work. */
+    override fun place(p: Picture) {
+        val lp = surface.layoutParams
+        val w = p.w.toInt().coerceAtLeast(2)
+        val h = p.h.toInt().coerceAtLeast(2)
+        if (lp.width != w || lp.height != h) {
+            lp.width = w; lp.height = h
+            surface.layoutParams = lp
+        }
+    }
+
+    override fun release() {
+        enhancer?.release()
+        player.release()
+        (surface.parent as? FrameLayout)?.let { it.removeView(surface); it.removeView(subs) }
+    }
+}
+
+/** The user's subtitle look, also used for the preview in the settings. */
+@OptIn(UnstableApi::class)
+fun styleSubtitles(subs: SubtitleView) {
+    val bg = Color.argb(Prefs.subBackground * 255 / 100, 0, 0, 0)
+    val edge = when (Prefs.subEdge) {
+        1 -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        2 -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+        else -> CaptionStyleCompat.EDGE_TYPE_NONE
+    }
+    subs.setApplyEmbeddedStyles(!Prefs.subOverride)
+    subs.setApplyEmbeddedFontSizes(!Prefs.subOverride)
+    subs.setStyle(CaptionStyleCompat(Prefs.subColor, bg, Color.TRANSPARENT, edge, Color.BLACK, Fonts.typeface(Prefs.subFont, Prefs.subBold)))
+    subs.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * Prefs.subSize / 100f)
+    subs.setBottomPaddingFraction(Prefs.subPosition / 100f)
+}
+
+/**
+ * Shows subtitles earlier or later by giving the text renderer a shifted clock.
+ * Methods with a default body in the Java interface are not covered by Kotlin delegation, so they are forwarded by hand.
+ */
+@OptIn(UnstableApi::class)
+private class DelayedText(private val inner: Renderer, private val delayUs: () -> Long) : Renderer by inner {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) = inner.render(positionUs - delayUs(), elapsedRealtimeUs)
+    override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long) =
+        inner.getDurationToProgressUs(positionUs - delayUs(), elapsedRealtimeUs)
+    override fun supportsResetPositionWithoutKeyFrameReset(positionUs: Long) = inner.supportsResetPositionWithoutKeyFrameReset(positionUs)
+    override fun setPlaybackSpeed(currentPlaybackSpeed: Float, targetPlaybackSpeed: Float) =
+        inner.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed)
+    override fun enableMayRenderStartOfStream() = inner.enableMayRenderStartOfStream()
+    override fun release() = inner.release()
+}
+
+// ---------------------------------------------------------------- mpv: everything the chip cannot open
+
+class MpvEngine(private val ctx: Context, private val host: FrameLayout, private val listener: EngineListener) :
+    Engine, MPVLib.EventObserver, SurfaceHolder.Callback {
+    override val surfaceIsPicture = false
+    override val supportsAudioDelay = true
+
+    private val main = Handler(Looper.getMainLooper())
+    override val surface = SurfaceView(ctx)
+    private var scrubbing = false
+    private val mpv: MPVLib = MPVLib.create(ctx) ?: throw IllegalStateException("mpv could not start")
+    private var pending: (() -> Unit)? = null
+    private var subtitleFiles: List<File> = emptyList()
+    private var released = false
+    private var loaded = false
+    private var videoW = 0f
+    private var videoH = 0f
+
+    override var position = 0L; private set
+    override var duration = 0L; private set
+    override var playing = true; private set
+    override var buffering = true; private set
+    override var settled = true; private set
+    override var tracks: List<Track> = emptyList(); private set
+
+    init {
+        val options = mapOf(
+            "config" to "no", "profile" to "fast", "vo" to "gpu", "gpu-context" to "android", "opengl-es" to "yes",
+            "hwdec" to "mediacodec,mediacodec-copy", "hwdec-codecs" to "all", "ao" to "audiotrack,opensles",
+            "keep-open" to "yes", "idle" to "yes", "force-window" to "no", "input-default-bindings" to "no", "osc" to "no",
+            "osd-level" to "0", "save-position-on-quit" to "no", "sub-fonts-dir" to Fonts.dir.path, "volume-max" to "300",
+            "demuxer-max-bytes" to "48MiB", "demuxer-max-back-bytes" to "16MiB", // a 2 GB TV has little to spare
+            "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes"
+        )
+        options.forEach { (k, v) -> mpv.setOptionString(k, v) }
+        mpv.init()
+        mpv.addObserver(this)
+        mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("seeking", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("video-dec-params/dw", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        mpv.observeProperty("video-dec-params/dh", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        applySubtitleStyle()
+        val match = FrameLayout.LayoutParams.MATCH_PARENT
+        host.addView(surface, FrameLayout.LayoutParams(match, match))
+        surface.holder.addCallback(this)
+    }
+
+    override fun surfaceCreated(h: SurfaceHolder) {
+        if (released) return
+        mpv.attachSurface(h.surface)
+        mpv.setOptionString("force-window", "yes")
+        val p = pending
+        pending = null
+        if (p != null) p() else mpv.setPropertyString("vo", "gpu")
+    }
+    override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (!released) mpv.setPropertyString("android-surface-size", "${width}x$height")
+    }
+    override fun surfaceDestroyed(h: SurfaceHolder) {
+        if (released) return
+        mpv.setPropertyString("vo", "null")
+        mpv.setOptionString("force-window", "no")
+        mpv.detachSurface()
+    }
+
+    override fun open(uri: String, startMs: Long, subtitles: List<File>) {
+        subtitleFiles = subtitles
+        position = startMs
+        val source = if (uri.startsWith("content://"))
+            ctx.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.detachFd()?.let { "fdclose://$it" } ?: uri
+        else uri.removePrefix("file://").let { if (uri.startsWith("file://")) Uri.decode(it) else it }
+        val load = {
+            mpv.setPropertyString("start", if (startMs > 0) "${startMs / 1000.0}" else "none")
+            mpv.command(arrayOf("loadfile", source))
+        }
+        if (surface.holder.surface?.isValid == true) load() else pending = load
+    }
+
+    private fun ui(block: () -> Unit) { main.post { if (!released) block() } }
+
+    override fun event(eventId: Int) {
+        if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) ui {
+            loaded = true
+            buffering = false
+            mpv.setPropertyString("start", "none")
+            subtitleFiles.forEachIndexed { i, f -> mpv.command(arrayOf("sub-add", f.path, if (i == 0) "select" else "auto", f.name)) }
+            readTracks()
+            listener.onPlayState()
+        }
+    }
+    override fun eventEndFile(reason: Int, error: Int) {
+        if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR) ui { listener.onFail("mpv error $error") }
+    }
+    override fun eventProperty(property: String, value: Double) = ui {
+        when (property) {
+            "time-pos" -> position = (value * 1000).toLong()
+            "duration" -> duration = (value * 1000).toLong()
+        }
+    }
+    override fun eventProperty(property: String, value: Boolean) = ui {
+        when (property) {
+            "pause" -> if (!scrubbing) { playing = !value; listener.onPlayState() }
+            "seeking" -> settled = !value
+            "paused-for-cache" -> { buffering = value; listener.onPlayState() }
+            "eof-reached" -> if (value && loaded && !scrubbing) listener.onEnded()
+        }
+    }
+    override fun eventProperty(property: String, value: Long) = ui {
+        when (property) {
+            "video-dec-params/dw" -> videoW = value.toFloat()
+            "video-dec-params/dh" -> videoH = value.toFloat()
+        }
+        if (videoW > 0 && videoH > 0) listener.onVideo(videoW, videoH, mpv.getPropertyDouble("container-fps")?.toFloat() ?: 0f)
+    }
+
+    private fun readTracks() {
+        val n = mpv.getPropertyInt("track-list/count") ?: 0
+        val out = ArrayList<Track>()
+        for (i in 0 until n) {
+            fun s(k: String) = mpv.getPropertyString("track-list/$i/$k")
+            val type = when (s("type")) { "audio" -> TrackType.AUDIO; "sub" -> TrackType.SUBTITLE; else -> continue }
+            val id = s("id") ?: continue
+            val label = listOfNotNull(
+                languageName(s("lang")), s("title"), s("codec")?.uppercase(),
+                if (type == TrackType.AUDIO) s("demux-channel-count")?.let { "$it ch" } else null
+            ).distinct().joinToString(" · ")
+            out += Track(type, id, label.ifBlank { "Track $id" }, s("selected") == "yes")
+        }
+        tracks = out
+        listener.onTracks()
+    }
+
+    override fun setPlaying(play: Boolean) { playing = play; mpv.setPropertyBoolean("pause", !play); listener.onPlayState() }
+    override fun seekTo(ms: Long, rough: Boolean) {
+        position = ms
+        settled = false
+        mpv.command(arrayOf("seek", "${ms / 1000.0}", if (rough) "absolute+keyframes" else "absolute+exact"))
+    }
+    override fun setScrubbing(on: Boolean) {
+        if (scrubbing == on) return
+        val play = playing
+        scrubbing = on
+        mpv.setPropertyBoolean("pause", on || !play)
+    }
+    override fun setSpeed(speed: Float) = mpv.setPropertyDouble("speed", speed.toDouble())
+    // mpv's volume is cubic, so convert a plain loudness factor
+    override fun setBoost(percent: Int) = mpv.setPropertyDouble("volume", 100 * Math.cbrt(percent / 100.0))
+    override fun setSubtitleDelay(ms: Long) = mpv.setPropertyDouble("sub-delay", ms / 1000.0)
+    override fun setAudioDelay(ms: Long) = mpv.setPropertyDouble("audio-delay", ms / 1000.0)
+    override fun select(type: TrackType, id: String?) {
+        mpv.setPropertyString(if (type == TrackType.AUDIO) "aid" else "sid", id ?: "no")
+        tracks = tracks.map { if (it.type == type) it.copy(selected = it.id == id) else it }
+        listener.onTracks()
+    }
+
+    override fun applySubtitleStyle() {
+        fun hex(c: Int) = "#%08X".format(c)
+        val values = mapOf(
+            "sub-font" to Fonts.mpvFamily(Prefs.subFont),
+            "sub-font-size" to "${38 * Prefs.subSize / 100}",
+            "sub-bold" to if (Prefs.subBold) "yes" else "no",
+            "sub-color" to hex(Prefs.subColor),
+            "sub-outline-size" to if (Prefs.subEdge == 1) "2.5" else "0",
+            "sub-shadow-offset" to if (Prefs.subEdge == 2 || Prefs.subBackground > 0) "2" else "0",
+            "sub-border-style" to if (Prefs.subBackground > 0) "background-box" else "outline-and-shadow",
+            "sub-back-color" to hex(Color.argb(if (Prefs.subBackground > 0) Prefs.subBackground * 255 / 100 else 200, 0, 0, 0)),
+            "sub-pos" to "${100 - Prefs.subPosition + 4}",
+            "sub-ass-override" to if (Prefs.subOverride) "force" else "scale"
+        )
+        values.forEach { (k, v) -> mpv.setPropertyString(k, v) }
+    }
+
+    /** Same picture rectangle as ExoPlayer, expressed as mpv's aspect and log2 zoom. */
+    override fun place(p: Picture) {
+        val aspect = p.w / p.h
+        val fitW = minOf(p.viewW, p.viewH * aspect)
+        mpv.setPropertyString("video-aspect-override", "%.5f".format(Locale.US, aspect))
+        mpv.setPropertyDouble("video-zoom", log2(p.w / fitW).toDouble())
+    }
+
+    override fun release() {
+        if (released) return
+        surface.holder.removeCallback(this)
+        released = true
+        mpv.removeObserver(this)
+        mpv.setPropertyString("vo", "null")
+        mpv.detachSurface()
+        mpv.destroy()
+        host.removeView(surface)
+    }
+}

@@ -1,0 +1,9 @@
+build/
+.gradle/
+local.properties
+*.apk
+*.idsig
+*.p12
+opensubtitles-key.txt
+.env*
+.vercel/

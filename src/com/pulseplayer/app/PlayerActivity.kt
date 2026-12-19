@@ -1,0 +1,535 @@
+package com.pulseplayer.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.abs
+
+enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
+enum class Gauge { VOLUME, BRIGHTNESS }
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), SUB_LANGUAGE("Subtitle language"), AUDIO("Audio"), SPEED("Speed"), SHAPE("Picture size"), RESUME("Resume?") }
+
+class PlayerActivity : ComponentActivity(), EngineListener {
+    private lateinit var root: FrameLayout
+    private lateinit var videoHost: FrameLayout
+    private lateinit var compose: ComposeView
+    private var engine: Engine? = null
+
+    // ---- state shown by the interface
+    var screen by mutableStateOf(Screen.HIDDEN)
+    var panel by mutableStateOf(Panel.SUBTITLES)
+    var zoom by mutableStateOf(Zoom()); private set
+    var locked by mutableStateOf(false)          // phone: touches do nothing until unlocked
+    var gauge by mutableStateOf<Pair<Gauge, Int>?>(null); private set
+    var pinching by mutableStateOf(false)
+    var picture by mutableStateOf<Picture?>(null); private set
+    var scrubbing by mutableStateOf(false); private set
+    var title by mutableStateOf("")
+    var position by mutableLongStateOf(0L)
+    var duration by mutableLongStateOf(0L)
+    var playing by mutableStateOf(true)
+    var buffering by mutableStateOf(true)
+    var tracks by mutableStateOf<List<Track>>(emptyList())
+    var audioDelaySupported by mutableStateOf(false)
+    var speed by mutableStateOf(1f); private set
+    var boost by mutableIntStateOf(100); private set
+    var subDelay by mutableLongStateOf(0L); private set
+    var audioDelay by mutableLongStateOf(0L); private set
+    var message by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+    var seekTarget by mutableStateOf<Long?>(null) // shown while the remote is held
+    var hasNext by mutableStateOf(false)
+    var hasPrevious by mutableStateOf(false)
+    var resumeAt by mutableLongStateOf(0L)
+
+    val isTv by lazy { isTv(this) }
+    val frost = VideoFrost()
+    val previews by lazy { Previews(this) }
+    var uri = ""; private set
+    private var newSubtitle: File? = null // just downloaded: switch it on
+    private var list: List<String> = emptyList()
+    private var videoW = 0f
+    private var videoH = 0f
+    private var startedOnMpv = false
+    private var resumeOnReturn = false
+    private var okLongPress = false
+    private val ownedKeys = HashSet<Int>()
+
+    private val tick = object : Runnable {
+        private var n = 0
+        override fun run() {
+            engine?.let { position = it.position; duration = it.duration }
+            if (++n % 20 == 0) saveProgress()
+            root.postDelayed(this, 250)
+        }
+    }
+    private val hide = Runnable { if (screen == Screen.CONTROLS && playing) screen = Screen.HIDDEN }
+    private val clearMessage = Runnable { message = null }
+    private val clearGauge = Runnable { gauge = null }
+    private val commitSeek = Runnable { endScrub() }
+
+    /** Sends the newest wanted position as soon as the previous frame is on screen, so the picture follows the finger. */
+    private var sentSeek = -1L
+    private var sentAt = 0L
+    private var sentRough = false
+    private val liveSeek = object : Runnable {
+        override fun run() {
+            val e = engine ?: return
+            val target = seekTarget ?: return
+            val now = android.os.SystemClock.uptimeMillis()
+            val moved = target != sentSeek
+            if ((moved || sentRough) && (e.settled || now - sentAt > 600)) {
+                sentRough = moved && sentSeek >= 0 && abs(target - sentSeek) > 1500
+                sentSeek = target; sentAt = now
+                e.seekTo(target, sentRough)
+            }
+            root.postDelayed(this, 30)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        edgeToEdge()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        root = FrameLayout(this)
+        videoHost = FrameLayout(this)
+        compose = ComposeView(this).apply { setContent { AppTheme { if (isTv) TvPlayer(this@PlayerActivity) else PhonePlayer(this@PlayerActivity) } } }
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        root.addView(videoHost, match, match)
+        root.addView(compose, match, match)
+        setContentView(root)
+        fullscreen()
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) root.post { place() } }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = back()
+        })
+        start(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        start(intent)
+    }
+
+    private fun fullscreen() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let {
+                it.hide(WindowInsets.Type.systemBars())
+                it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else @Suppress("DEPRECATION") {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    private fun start(i: Intent) {
+        val data = i.data ?: return finish()
+        val path = if (data.scheme == "file") data.path!! else data.toString()
+        load(path)
+    }
+
+    private fun load(path: String) {
+        saveProgress()
+        uri = path
+        val local = path.startsWith("/")
+        title = if (local) File(path).nameWithoutExtension else displayName(Uri.parse(path))
+        list = if (local) Library.siblings(path) else emptyList()
+        val at = list.indexOf(path)
+        hasPrevious = at > 0
+        hasNext = at >= 0 && at < list.lastIndex
+        zoom = ZoomStore.get(path)
+        newSubtitle = null
+        OnlineSubs.reset(path, title)
+        subDelay = 0; audioDelay = 0; error = null; startedOnMpv = false
+        videoW = 0f; videoH = 0f; picture = null
+        cancelScrub(); previews.open(path)
+        resumeAt = Resume.get(path)?.pos ?: 0
+        if (resumeAt > 0 && Prefs.askResume) {
+            closeEngine()
+            panel = Panel.RESUME; screen = Screen.PANEL
+        } else {
+            if (resumeAt > 0) toast("Resumed at ${formatTime(resumeAt)}")
+            open(Prefs.engine == 2, resumeAt)
+        }
+    }
+
+    fun answerResume(resume: Boolean) {
+        screen = Screen.HIDDEN
+        if (!resume) { Resume.forget(uri); resumeAt = 0 }
+        open(Prefs.engine == 2, resumeAt)
+    }
+
+    private fun displayName(u: Uri): String = runCatching {
+        contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull() ?: u.lastPathSegment ?: u.toString()
+
+    private fun open(mpv: Boolean, at: Long) {
+        closeEngine()
+        startedOnMpv = mpv
+        tracks = emptyList(); buffering = true; playing = true; position = at; duration = 0; error = null
+        val e = try {
+            if (mpv) MpvEngine(this, videoHost, this) else ExoEngine(this, videoHost, this)
+        } catch (t: Throwable) {
+            error = "The player could not start: ${t.message}"
+            return
+        }
+        engine = e
+        frost.follow(e)
+        audioDelaySupported = e.supportsAudioDelay
+        e.open(uri, at, Library.subtitlesFor(this, uri).sortedByDescending { it == newSubtitle })
+        if (speed != 1f) e.setSpeed(speed)
+        if (boost != 100) e.setBoost(boost)
+        if (subDelay != 0L) e.setSubtitleDelay(subDelay)
+        root.removeCallbacks(tick)
+        root.postDelayed(tick, 250)
+    }
+
+    private fun closeEngine() { cancelScrub(); frost.follow(null); engine?.release(); engine = null }
+
+    fun switchEngine() = open(!startedOnMpv, position)
+
+    private fun saveProgress() {
+        val e = engine ?: return
+        if (uri.isNotEmpty() && !e.buffering) Resume.save(uri, title, e.position, e.duration)
+    }
+
+    // ---- engine events
+    override fun onPlayState() { engine?.let { playing = it.playing; buffering = it.buffering } }
+    override fun onTracks() {
+        val e = engine ?: return
+        tracks = e.tracks
+        val wanted = newSubtitle ?: return
+        val t = tracks.firstOrNull { it.type == TrackType.SUBTITLE && it.label.contains(wanted.name) } ?: return
+        newSubtitle = null
+        if (!t.selected) e.select(TrackType.SUBTITLE, t.id)
+    }
+    override fun onVideo(width: Float, height: Float, fps: Float) {
+        val first = videoW == 0f
+        videoW = width; videoH = height
+        if (first && !isTv) requestedOrientation = // turn to the shape of the video; the rotate button changes it
+            if (width >= height) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        place()
+        if (Prefs.matchRefresh) matchRefresh(fps)
+    }
+    override fun onEnded() {
+        Resume.save(uri, title, duration, duration)
+        if (Prefs.autoNext && hasNext) root.post { skip(1) } else finish()
+    }
+    override fun onFail(message: String) {
+        // Posted, because the engine must not be released inside its own callback
+        root.post {
+            if (!startedOnMpv && Prefs.engine != 1) {
+                open(true, if (position > 0) position else resumeAt)
+            } else {
+                closeEngine()
+                buffering = false
+                android.util.Log.w("PulsePlayer", "playback failed: $message")
+                error = if (Prefs.engine == 1) "This device can't play this video by itself. Set Video decoding to Automatic in the settings." else "This video can't be played. The file may be damaged."
+            }
+        }
+    }
+
+    /** Choose a screen mode of the same size whose refresh rate is a multiple of the video's. */
+    private fun matchRefresh(fps: Float) {
+        if (fps < 10) return
+        @Suppress("DEPRECATION") val display = windowManager.defaultDisplay
+        val now = display.mode
+        val best = display.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .filter { val r = it.refreshRate / fps; r > 0.99f && abs(r - Math.round(r)) < 0.005f * r }
+            .minByOrNull { it.refreshRate } ?: return
+        if (best.modeId != window.attributes.preferredDisplayModeId)
+            window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+    }
+
+    // ---- picture
+    private fun base(): Pair<Float, Float>? {
+        val vw = root.width.toFloat(); val vh = root.height.toFloat()
+        if (videoW <= 0 || videoH <= 0 || vw <= 0 || vh <= 0) return null
+        fun fit(aspect: Float) = if (vw / vh > aspect) vh * aspect to vh else vw to vw / aspect
+        val a = videoW / videoH
+        return when (zoom.mode) {
+            AspectMode.FIT -> fit(a)
+            AspectMode.CROP -> if (vw / vh > a) vw to vw / a else vh * a to vh
+            AspectMode.STRETCH -> vw to vh
+            AspectMode.ORIGINAL -> videoW to videoH
+            AspectMode.R16_9 -> fit(16f / 9)
+            AspectMode.R4_3 -> fit(4f / 3)
+            AspectMode.R21_9 -> fit(64f / 27)
+        }
+    }
+
+    private fun place() {
+        val (bw, bh) = base() ?: return
+        val vw = root.width.toFloat(); val vh = root.height.toFloat()
+        val w = bw * zoom.percent / 100; val h = bh * zoom.percent / 100
+        picture = Picture(w, h, vw, vh).also { engine?.place(it) }
+    }
+
+    fun changeZoom(z: Zoom, save: Boolean = true) {
+        zoom = z.copy(percent = z.percent.coerceIn(Zoom.MIN, Zoom.MAX))
+        place()
+        if (save) saveZoom()
+    }
+    fun saveZoom() = ZoomStore.save(uri, zoom)
+    fun zoomForFolder() { ZoomStore.saveForFolder(uri, zoom); toast("Saved for every video in this folder") }
+    val isLocal get() = uri.startsWith("/")
+
+    // ---- actions
+    fun togglePlay() { engine?.let { it.setPlaying(!it.playing) }; wake() }
+    fun skip(by: Int) { list.getOrNull(list.indexOf(uri) + by)?.let { load(it) } }
+    fun restart() { Resume.forget(uri); engine?.seekTo(0); engine?.setPlaying(true); position = 0 }
+    fun changeSpeed(v: Float) { speed = v.coerceIn(0.25f, 4f); engine?.setSpeed(speed) }
+    fun changeBoost(v: Int) { boost = v.coerceIn(100, 200); engine?.setBoost(boost) }
+
+    /** One scale: up to 100 is the device's own volume, 100 to 200 makes the sound louder than that. */
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    val volume: Int
+        get() = if (boost > 100) boost else audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    fun changeVolume(v: Int) {
+        val level = v.coerceIn(0, 200)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val step = Math.round(minOf(level, 100) * max / 100f)
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != step) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
+        val b = maxOf(level, 100)
+        if (b != boost) changeBoost(b)
+        showGauge(Gauge.VOLUME, level)
+    }
+    val brightness: Int get() = window.attributes.screenBrightness.let { if (it < 0) 50 else (it * 100).toInt() }
+    fun changeBrightness(v: Int) {
+        val level = v.coerceIn(1, 100)
+        window.attributes = window.attributes.apply { screenBrightness = level / 100f }
+        showGauge(Gauge.BRIGHTNESS, level)
+    }
+    private fun showGauge(g: Gauge, v: Int) { gauge = g to v; root.removeCallbacks(clearGauge); root.postDelayed(clearGauge, 900) }
+
+    fun rotate() {
+        val wide = root.width > root.height
+        requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    }
+    fun lock(on: Boolean) { locked = on; show(if (on) Screen.HIDDEN else Screen.CONTROLS) }
+    fun changeSubDelay(v: Long) { subDelay = v; engine?.setSubtitleDelay(v) }
+    fun changeAudioDelay(v: Long) { audioDelay = v; engine?.setAudioDelay(v) }
+    fun select(type: TrackType, id: String?) { engine?.select(type, id) }
+    fun subtitleStyleChanged() { engine?.applySubtitleStyle() }
+
+    // ---- online subtitles
+    fun findSubtitles() {
+        openPanel(Panel.SUB_SEARCH)
+        if (OnlineSubs.results.isEmpty()) searchSubtitles(OnlineSubs.words)
+    }
+    fun searchSubtitles(words: String) { lifecycleScope.launch { OnlineSubs.loadLanguages(); OnlineSubs.search(uri, words) } }
+    fun chooseSubtitleLanguage() { openPanel(Panel.SUB_LANGUAGE); lifecycleScope.launch { OnlineSubs.loadLanguages() } }
+    fun subtitleLanguage(code: String) {
+        Prefs.subLanguage = code
+        openPanel(Panel.SUB_SEARCH)
+        searchSubtitles(OnlineSubs.words)
+    }
+    fun downloadSubtitle(sub: OnlineSub) {
+        val video = uri
+        lifecycleScope.launch {
+            val (file, beside) = OnlineSubs.download(this@PlayerActivity, sub, video) ?: return@launch
+            if (video != uri) return@launch // another video has started meanwhile
+            newSubtitle = file
+            subDelay = 0
+            open(startedOnMpv, position)
+            show(Screen.HIDDEN)
+            toast(if (beside) "Subtitle saved next to the video" else "This folder can't be written to, so the subtitle is saved in the app")
+        }
+    }
+    /** The system dialog brings up the TV's own keyboard. */
+    fun editSubtitleWords() {
+        val field = android.widget.EditText(this).apply { setText(OnlineSubs.words); setSingleLine(); selectAll() }
+        android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Movie or show name").setView(field)
+            .setPositiveButton("Search") { _, _ -> searchSubtitles(field.text.toString()) }
+            .setNegativeButton("Cancel", null).show()
+        field.requestFocus()
+    }
+    fun retry() { error = null; open(false, resumeAt) }
+
+    // ---- seeking: the picture follows live
+    fun scrubTo(ms: Long) {
+        val e = engine ?: return
+        if (duration <= 0) return
+        if (!scrubbing) {
+            scrubbing = true
+            sentSeek = -1; sentRough = false
+            e.setScrubbing(true)
+        }
+        val started = seekTarget == null
+        seekTarget = ms.coerceIn(0, (duration - 1000).coerceAtLeast(0))
+        previews.want(seekTarget!!)
+        if (started) root.post(liveSeek)
+        wake()
+    }
+    fun endScrub() {
+        root.removeCallbacks(commitSeek)
+        root.removeCallbacks(liveSeek)
+        val target = seekTarget
+        val e = engine
+        if (scrubbing && e != null) {
+            e.setScrubbing(false)
+            if (target != null) { e.seekTo(target); position = target }
+        }
+        scrubbing = false
+        seekTarget = null
+        wake()
+    }
+    private fun cancelScrub() {
+        if (!scrubbing) return
+        root.removeCallbacks(commitSeek); root.removeCallbacks(liveSeek)
+        engine?.setScrubbing(false)
+        scrubbing = false; seekTarget = null
+    }
+    /** Skips from a button, double tap or the remote; held keys add up. */
+    fun seekBy(ms: Long) {
+        scrubTo((seekTarget ?: position) + ms)
+        root.removeCallbacks(commitSeek)
+        root.postDelayed(commitSeek, 450)
+    }
+    fun seekStep(repeat: Int): Long = Prefs.seekStep * 1000L * when { repeat < 8 -> 1; repeat < 20 -> 3; else -> 6 }
+
+    fun show(s: Screen) { screen = s; wake() }
+    fun openPanel(p: Panel) { panel = p; show(Screen.PANEL) }
+    fun wake() { root.removeCallbacks(hide); root.postDelayed(hide, 4000) }
+    fun toast(text: String) { message = text; root.removeCallbacks(clearMessage); root.postDelayed(clearMessage, 2500) }
+
+    fun back() {
+        when {
+            locked -> toast("Tap the lock to unlock")
+            screen == Screen.PANEL && panel == Panel.SUB_STYLE -> openPanel(Panel.SUBTITLES)
+            screen == Screen.PANEL && panel == Panel.SUB_SEARCH -> openPanel(Panel.SUBTITLES)
+            screen == Screen.PANEL && panel == Panel.SUB_LANGUAGE -> openPanel(Panel.SUB_SEARCH)
+            screen == Screen.PANEL && panel == Panel.RESUME -> finish()
+            screen == Screen.PANEL -> show(Screen.CONTROLS)
+            screen != Screen.HIDDEN -> screen = Screen.HIDDEN
+            else -> finish()
+        }
+    }
+
+    // ---- remote control
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val code = e.keyCode
+        if (e.action == KeyEvent.ACTION_UP) {
+            if (!ownedKeys.remove(code)) return super.dispatchKeyEvent(e)
+            if (isOk(code) && screen == Screen.HIDDEN && !okLongPress) { togglePlay(); show(Screen.CONTROLS) }
+            return true
+        }
+        if (e.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(e)
+        wake()
+        val wasZoom = screen == Screen.ZOOM
+        val handled = mediaKey(e) || when (screen) {
+            Screen.HIDDEN -> error == null && hiddenKey(e)
+            Screen.ZOOM -> zoomKey(e)
+            else -> false
+        }
+        if (handled) { ownedKeys.add(code); if (isOk(code) && screen == Screen.HIDDEN && wasZoom) okLongPress = true; return true }
+        return super.dispatchKeyEvent(e)
+    }
+
+    private fun isOk(code: Int) = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
+
+    private fun mediaKey(e: KeyEvent): Boolean {
+        val first = e.repeatCount == 0
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> if (first) togglePlay()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> engine?.setPlaying(true)
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> engine?.setPlaying(false)
+            KeyEvent.KEYCODE_MEDIA_STOP -> finish()
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> seekBy(seekStep(e.repeatCount))
+            KeyEvent.KEYCODE_MEDIA_REWIND -> seekBy(-seekStep(e.repeatCount))
+            KeyEvent.KEYCODE_MEDIA_NEXT -> if (first) skip(1)
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (first) skip(-1)
+            KeyEvent.KEYCODE_CAPTIONS -> if (first) openPanel(Panel.SUBTITLES)
+            KeyEvent.KEYCODE_TV_ZOOM_MODE, KeyEvent.KEYCODE_MENU -> if (first) show(Screen.ZOOM)
+            else -> return false
+        }
+        return true
+    }
+
+    private fun hiddenKey(e: KeyEvent): Boolean {
+        when {
+            isOk(e.keyCode) -> {
+                if (e.repeatCount == 0) okLongPress = false
+                else if (!okLongPress && e.eventTime - e.downTime > 500) { okLongPress = true; show(Screen.ZOOM) }
+            }
+            e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> seekBy(-seekStep(e.repeatCount))
+            e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> seekBy(seekStep(e.repeatCount))
+            e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> show(Screen.CONTROLS)
+            else -> return false
+        }
+        return true
+    }
+
+    private fun zoomKey(e: KeyEvent): Boolean {
+        val r = e.repeatCount
+        val step = when { r < 6 -> 1f; r < 20 -> 2f; else -> 4f }
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> changeZoom(zoom.copy(percent = zoom.percent + step))
+            KeyEvent.KEYCODE_DPAD_DOWN -> changeZoom(zoom.copy(percent = zoom.percent - step))
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                val d = if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                if (r == 0) {
+                    val all = AspectMode.entries
+                    changeZoom(zoom.copy(mode = all[(zoom.mode.ordinal + d + all.size) % all.size]))
+                }
+            }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_TV_ZOOM_MODE -> if (r == 0) changeZoom(Zoom())
+            else -> if (isOk(e.keyCode)) { if (r == 0 && !ownedKeys.contains(e.keyCode)) screen = Screen.HIDDEN } else return false
+        }
+        return true
+    }
+
+    // ---- lifecycle
+    override fun onStart() {
+        super.onStart()
+        if (resumeOnReturn) engine?.setPlaying(true)
+        resumeOnReturn = false
+    }
+    override fun onStop() {
+        super.onStop()
+        saveProgress()
+        resumeOnReturn = engine?.playing == true
+        engine?.setPlaying(false)
+    }
+    override fun onDestroy() {
+        root.removeCallbacks(tick)
+        closeEngine()
+        previews.close()
+        frost.stop()
+        super.onDestroy()
+    }
+
+    companion object {
+        fun open(ctx: Context, path: String) = ctx.startActivity(
+            Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))
+        )
+    }
+}

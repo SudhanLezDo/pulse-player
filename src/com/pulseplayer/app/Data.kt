@@ -1,0 +1,276 @@
+package com.pulseplayer.app
+
+import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Typeface
+import android.os.Environment
+import android.os.storage.StorageManager
+import android.provider.MediaStore
+import androidx.compose.runtime.mutableStateOf
+import java.io.File
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.sp = getSharedPreferences("settings", MODE_PRIVATE)
+        Resume.sp = getSharedPreferences("resume", MODE_PRIVATE)
+        ZoomStore.sp = getSharedPreferences("zoom", MODE_PRIVATE)
+        Fonts.dir = File(filesDir, "fonts")
+    }
+}
+
+/** A setting that is saved on change and redraws any Compose screen that reads it. */
+private class Pref<T : Any>(val key: String, val def: T) : ReadWriteProperty<Any?, T> {
+    @Suppress("UNCHECKED_CAST")
+    private val state by lazy { mutableStateOf(Prefs.sp.all[key] as? T ?: def) }
+    override fun getValue(thisRef: Any?, property: KProperty<*>) = state.value
+    override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+        state.value = value
+        Prefs.sp.edit().apply {
+            when (value) {
+                is Int -> putInt(key, value)
+                is Boolean -> putBoolean(key, value)
+                is String -> putString(key, value)
+                else -> error("unsupported setting type")
+            }
+        }.apply()
+    }
+}
+
+object Prefs {
+    lateinit var sp: SharedPreferences
+    // Subtitles
+    var subSize by Pref("subSize", 100)          // percent
+    var subFont by Pref("subFont", "System")
+    var subBold by Pref("subBold", false)
+    var subColor by Pref("subColor", 0xFFFFFFFF.toInt())
+    var subEdge by Pref("subEdge", 1)            // 0 none, 1 outline, 2 shadow
+    var subBackground by Pref("subBackground", 0) // opacity percent
+    var subPosition by Pref("subPosition", 6)    // percent from the bottom
+    var subOverride by Pref("subOverride", true) // use my style instead of the file's
+    var subLanguage by Pref("subLanguage", "en") // for the online search
+    // Playback
+    var seekStep by Pref("seekStep", 10)
+    var autoNext by Pref("autoNext", true)
+    var askResume by Pref("askResume", false)
+    var matchRefresh by Pref("matchRefresh", false)
+    var engine by Pref("engine", 0)              // 0 automatic, 1 power saving (ExoPlayer only), 2 plays everything (mpv only)
+    // Look
+    var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
+    var frosted by Pref("frosted", true)
+}
+
+data class ResumeEntry(val path: String, val pos: Long, val dur: Long, val time: Long, val title: String)
+
+object Resume {
+    lateinit var sp: SharedPreferences
+
+    private fun parse(path: String, raw: String): ResumeEntry? {
+        val p = raw.split("|", limit = 4)
+        if (p.size < 4) return null
+        return ResumeEntry(path, p[0].toLongOrNull() ?: 0, p[1].toLongOrNull() ?: 0, p[2].toLongOrNull() ?: 0, p[3])
+    }
+
+    fun get(path: String): ResumeEntry? = sp.getString(path, null)?.let { parse(path, it) }
+
+    fun save(path: String, title: String, pos: Long, dur: Long) {
+        if (dur <= 0) return
+        if (pos < 5_000) return // a film that is just opening must not lose its bookmark
+        if (pos > dur * 97 / 100) sp.edit().remove(path).apply() // only the end credits are left
+        else sp.edit().putString(path, "$pos|$dur|${System.currentTimeMillis()}|$title").apply()
+    }
+
+    fun forget(path: String) = sp.edit().remove(path).apply()
+
+    fun recent(): List<ResumeEntry> = sp.all
+        .mapNotNull { (k, v) -> (v as? String)?.let { parse(k, it) } }
+        .filter { !it.path.startsWith("/") || File(it.path).exists() }
+        .sortedByDescending { it.time }.take(20)
+}
+
+enum class AspectMode(val label: String) {
+    FIT("Fit"), CROP("Fill (crop)"), STRETCH("Stretch"), ORIGINAL("Original size"),
+    R16_9("16:9"), R4_3("4:3"), R21_9("21:9")
+}
+
+/** Picture size, always centred: 100 % is the size given by the mode. */
+data class Zoom(val mode: AspectMode = AspectMode.FIT, val percent: Float = 100f) {
+    companion object { const val MIN = 25f; const val MAX = 400f }
+}
+
+object ZoomStore {
+    lateinit var sp: SharedPreferences
+    private fun folder(path: String) = "dir:" + path.substringBeforeLast('/')
+
+    fun get(path: String): Zoom = (sp.getString(path, null) ?: sp.getString(folder(path), null))?.let { raw ->
+        runCatching {
+            val p = raw.split("|")
+            Zoom(AspectMode.valueOf(p[0]), p[1].toFloat())
+        }.getOrNull()
+    } ?: Zoom()
+
+    private fun raw(z: Zoom) = "${z.mode.name}|${z.percent}"
+    fun save(path: String, z: Zoom) = sp.edit().putString(path, raw(z)).apply()
+
+    /** Whole series: forget the single-video values in this folder so they all follow the folder. */
+    fun saveForFolder(path: String, z: Zoom) {
+        val dir = path.substringBeforeLast('/')
+        val e = sp.edit()
+        sp.all.keys.filter { !it.startsWith("dir:") && it.substringBeforeLast('/') == dir }.forEach { e.remove(it) }
+        e.putString(folder(path), raw(z)).apply()
+    }
+}
+
+object Fonts {
+    lateinit var dir: File
+    /** name shown -> (asset file, family name used by mpv) */
+    private val bundled = linkedMapOf(
+        "Poppins" to ("Poppins-Medium.ttf" to "Poppins Medium"),
+        "Lato Bold" to ("Lato-Bold.ttf" to "Lato"),
+        "Fira Sans" to ("FiraSans-Medium.ttf" to "Fira Sans Medium"),
+        "Easy to read" to ("AtkinsonHyperlegible-Regular.ttf" to "Atkinson Hyperlegible"),
+        "PT Serif" to ("PTSerif-Regular.ttf" to "PT Serif"),
+    )
+    private val system = linkedMapOf(
+        "System" to "sans-serif", "Condensed" to "sans-serif-condensed", "Serif" to "serif",
+        "Monospace" to "monospace", "Casual" to "casual", "Cursive" to "cursive"
+    )
+
+    /** Call off the main thread. mpv needs real files, so bundled fonts are copied once. */
+    fun prepare(ctx: Context) {
+        dir.mkdirs()
+        bundled.values.forEach { (asset, _) ->
+            val f = File(dir, asset)
+            if (!f.exists()) runCatching {
+                val tmp = File(dir, "$asset.tmp")
+                ctx.assets.open("fonts/$asset").use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                tmp.renameTo(f)
+            }
+        }
+        // Personal fonts: any .ttf/.otf in a folder called "Fonts" at the top of a drive
+        Library.volumes(ctx).forEach { v ->
+            File(v.path, "Fonts").listFiles { f -> f.extension.lowercase() in setOf("ttf", "otf") }?.forEach { f ->
+                val to = File(dir, "user-${f.name}")
+                if (!to.exists()) runCatching { f.copyTo(to) }
+            }
+        }
+    }
+
+    fun names(): List<String> = system.keys.toList() + bundled.keys + userFonts().map { it.name.removePrefix("user-") }
+    private fun userFonts() = dir.listFiles { f -> f.name.startsWith("user-") }?.sorted().orEmpty()
+
+    fun typeface(name: String, bold: Boolean): Typeface {
+        val base = system[name]?.let { Typeface.create(it, Typeface.NORMAL) }
+            ?: runCatching { Typeface.createFromFile(File(dir, bundled[name]?.first ?: "user-$name")) }.getOrNull()
+            ?: Typeface.SANS_SERIF
+        return if (bold) Typeface.create(base, Typeface.BOLD) else base
+    }
+
+    fun mpvFamily(name: String): String = system[name] ?: bundled[name]?.second ?: name.substringBeforeLast('.')
+}
+
+data class Volume(val name: String, val path: String, val removable: Boolean)
+data class Entry(val file: File, val isDir: Boolean)
+data class VideoItem(val path: String, val title: String, val duration: Long, val size: Long, val height: Int) {
+    val folder get() = folderName(path.substringBeforeLast('/'))
+}
+
+object Library {
+    private val videoExt = setOf(
+        "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "wmv", "asf", "flv", "f4v", "rm", "rmvb", "mpg",
+        "mpeg", "m2v", "vob", "3gp", "3g2", "ogv", "ogm", "divx", "mxf", "y4m", "hevc", "h264", "h265", "av1", "ivf", "nut", "wtv", "dv"
+    )
+    private val subExt = setOf("srt", "ass", "ssa", "vtt", "ttml", "sub", "smi")
+
+    fun isVideo(f: File) = f.extension.lowercase() in videoExt
+
+    /** movie2 before movie10 */
+    private val natural = Comparator<File> { a, b ->
+        val re = Regex("\\d+|\\D+")
+        val x = re.findAll(a.name.lowercase()).map { it.value }.toList()
+        val y = re.findAll(b.name.lowercase()).map { it.value }.toList()
+        for (i in 0 until minOf(x.size, y.size)) {
+            val c = if (x[i][0].isDigit() && y[i][0].isDigit())
+                x[i].toBigInteger().compareTo(y[i].toBigInteger()) else x[i].compareTo(y[i])
+            if (c != 0) return@Comparator c
+        }
+        x.size - y.size
+    }
+
+    fun volumes(ctx: Context): List<Volume> {
+        val sm = ctx.getSystemService(StorageManager::class.java)
+        val found = sm.storageVolumes.filter { it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY }
+            .mapNotNull { v ->
+                val path = when {
+                    v.isPrimary -> Environment.getExternalStorageDirectory().path
+                    android.os.Build.VERSION.SDK_INT >= 30 -> v.directory?.path
+                    else -> v.uuid?.let { "/storage/$it" }
+                } ?: return@mapNotNull null
+                Volume(if (v.isPrimary) "Internal storage" else v.getDescription(ctx) ?: "USB drive", path, !v.isPrimary)
+            }
+        // Some TVs mount USB drives without listing them
+        val extra = File("/storage").listFiles().orEmpty()
+            .filter { it.isDirectory && it.canRead() && it.name !in setOf("emulated", "self") && found.none { v -> v.path == it.path } }
+            .map { Volume("USB drive", it.path, true) }
+        return found + extra
+    }
+
+    fun list(dir: File): List<Entry> {
+        val all = dir.listFiles().orEmpty().filter { !it.name.startsWith(".") }
+        return all.filter { it.isDirectory && it.name != "Android" }.sortedWith(natural).map { Entry(it, true) } +
+            all.filter { it.isFile && isVideo(it) }.sortedWith(natural).map { Entry(it, false) }
+    }
+
+    fun siblings(path: String): List<String> =
+        File(path).parentFile?.let { d -> list(d).filter { !it.isDir }.map { it.file.path } }.orEmpty()
+
+    /** Every video the system knows about, newest first. */
+    fun videos(ctx: Context): List<VideoItem> = runCatching {
+        val out = ArrayList<VideoItem>()
+        @Suppress("DEPRECATION") val data = MediaStore.Video.Media.DATA
+        ctx.contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(data, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT),
+            null, null, MediaStore.Video.Media.DATE_ADDED + " DESC"
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val path = c.getString(0) ?: continue
+                out += VideoItem(path, niceName(File(path).nameWithoutExtension), c.getLong(1), c.getLong(2), minOf(c.getInt(3), c.getInt(4)))
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Subtitle files that belong to this video: same start of name, or the only video in the folder. */
+    fun subtitlesFor(ctx: Context, path: String): List<File> {
+        val private = privateSubs(ctx, path).listFiles().orEmpty().filter { it.extension.lowercase() in subExt }.sortedBy { it.name }
+        if (!path.startsWith("/")) return private
+        val video = File(path)
+        val dir = video.parentFile ?: return private
+        val base = video.nameWithoutExtension.lowercase()
+        val files = dir.listFiles().orEmpty()
+        val onlyVideo = files.count { it.isFile && isVideo(it) } == 1
+        val nested = files.filter { it.isDirectory && it.name.lowercase() in setOf("subs", "subtitles", "sub") }
+            .flatMap { it.listFiles().orEmpty().toList() }
+        return (files.toList() + nested)
+            .filter { it.isFile && it.extension.lowercase() in subExt && (onlyVideo || belongs(it.name.lowercase(), base)) }
+            .sortedBy { it.name }.take(30) + private
+    }
+
+    /** "show 1.en.srt" belongs to "show 1", "show 10.srt" does not. */
+    private fun belongs(sub: String, base: String) = sub.startsWith(base) && sub.getOrNull(base.length)?.isLetterOrDigit() != true
+
+    /** Downloaded subtitles for videos whose own folder cannot be written to. */
+    fun privateSubs(ctx: Context, path: String): File {
+        val id = java.security.MessageDigest.getInstance("SHA-256").digest(path.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        return File(ctx.filesDir, "subtitles/$id")
+    }
+}
+
+fun formatTime(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
