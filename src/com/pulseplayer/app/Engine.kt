@@ -71,6 +71,8 @@ interface Engine {
     fun setAudioDelay(ms: Long)
     fun select(type: TrackType, id: String?)
     fun applySubtitleStyle()
+    /** Keeps subtitles at least this far (share of the height) from the bottom, so controls never cover them. */
+    fun liftSubtitles(share: Float)
     fun place(p: Picture)
     fun release()
 }
@@ -95,7 +97,8 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
 
     init {
         val match = FrameLayout.LayoutParams.MATCH_PARENT
-        host.addView(surface, FrameLayout.LayoutParams(match, match, android.view.Gravity.CENTER))
+        // Tiny until the size of the video is known: a full-size surface would show the first frames stretched
+        host.addView(surface, FrameLayout.LayoutParams(2, 2, android.view.Gravity.CENTER))
         host.addView(subs, FrameLayout.LayoutParams(match, match))
         val renderers = object : DefaultRenderersFactory(ctx) {
             override fun buildTextRenderers(
@@ -220,7 +223,9 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
         player.trackSelectionParameters = b.build()
     }
 
-    override fun applySubtitleStyle() = styleSubtitles(subs)
+    private var lift = 0f
+    override fun applySubtitleStyle() { styleSubtitles(subs); liftSubtitles(lift) }
+    override fun liftSubtitles(share: Float) { lift = share; subs.setBottomPaddingFraction(maxOf(share, Prefs.subPosition / 100f)) }
 
     /** The TV's display hardware does the scaling, so zooming costs no extra decoding or GPU work. */
     override fun place(p: Picture) {
@@ -442,10 +447,15 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
             "sub-shadow-offset" to if (Prefs.subEdge == 2 || Prefs.subBackground > 0) "2" else "0",
             "sub-border-style" to if (Prefs.subBackground > 0) "background-box" else "outline-and-shadow",
             "sub-back-color" to hex(Color.argb(if (Prefs.subBackground > 0) Prefs.subBackground * 255 / 100 else 200, 0, 0, 0)),
-            "sub-pos" to "${100 - Prefs.subPosition + 4}",
             "sub-ass-override" to if (Prefs.subOverride) "force" else "scale"
         )
         values.forEach { (k, v) -> mpv.setPropertyString(k, v) }
+        liftSubtitles(lift)
+    }
+    private var lift = 0f
+    override fun liftSubtitles(share: Float) {
+        lift = share
+        mpv.setPropertyString("sub-pos", "${100 - maxOf(Prefs.subPosition, (share * 100).toInt()) + 4}")
     }
 
     /** Same picture rectangle as ExoPlayer, expressed as mpv's aspect and log2 zoom. */

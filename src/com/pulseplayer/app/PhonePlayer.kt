@@ -1,20 +1,27 @@
 package com.pulseplayer.app
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -23,13 +30,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
@@ -46,43 +54,62 @@ import kotlin.math.roundToInt
 /** The player for fingers: gestures first, and one small glass console. */
 @Composable
 fun PhonePlayer(p: PlayerActivity) {
+    if (p.small) return // only the picture in the small window
     val glassVisible = p.screen != Screen.HIDDEN || p.gauge != null || p.message != null || p.locked
     LaunchedEffect(glassVisible, Prefs.frosted) { p.frost.run(glassVisible, 120) }
     CompositionLocalProvider(LocalFrost provides p.frost) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight
-            Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput(Unit) { detectTapGestures { p.toast("Tap the lock to unlock") } } else Modifier.playerGestures(p)))
+            val covered = p.screen == Screen.CONTROLS && !p.locked
+            LaunchedEffect(covered, wide) { p.liftSubtitles(if (!covered) 0f else if (wide) 0.31f else 0.16f) }
+            Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput(Unit) { detectTapGestures { p.toast("Slide to unlock") } } else Modifier.playerGestures(p)))
 
-            if (longWait(p)) CircularProgressIndicator(Modifier.align(Alignment.Center).size(64.dp), color = Glow, strokeWidth = 2.5.dp)
+            if (longWait(p)) Waiting(Modifier.align(Alignment.Center), 76.dp)
             val shown = p.screen == Screen.CONTROLS && !p.locked
-            AnimatedVisibility(shown && !p.scrubbing, enter = fadeIn(), exit = fadeOut()) { TopAndMiddle(p) }
+            AnimatedVisibility(shown && !p.scrubbing, enter = fadeIn(Motion.quickFade()), exit = fadeOut(Motion.quickFade())) { TopAndMiddle(p) }
             AnimatedVisibility(
                 (shown || p.scrubbing) && p.error == null, Modifier.align(Alignment.BottomCenter),
-                enter = fadeIn() + slideInVertically { it / 3 }, exit = fadeOut() + slideOutVertically { it / 3 }
+                enter = Motion.riseIn(), exit = Motion.sinkOut()
             ) { Console(p, full = shown && !p.scrubbing, wide) }
 
-            AnimatedVisibility(p.locked, Modifier.align(Alignment.CenterStart).safeArea().padding(16.dp), enter = fadeIn() + scaleIn(), exit = fadeOut()) {
-                Box(Modifier.pane(CircleShape).clickable { p.lock(false) }.padding(14.dp)) { Icon(painterResource(R.drawable.ic_lock), "Unlock", Modifier.size(20.dp), tint = Color.White) }
+            AnimatedVisibility(p.locked, Modifier.align(Alignment.BottomCenter).safeArea().padding(bottom = 22.dp), enter = Motion.riseIn(), exit = Motion.popOut()) { SlideToUnlock { p.lock(false) } }
+            AnimatedVisibility(p.holding, Modifier.align(Alignment.TopCenter).safeArea().padding(top = 18.dp), enter = Motion.dropIn(), exit = Motion.liftOut()) {
+                Row(Modifier.pane(CircleShape).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("2×", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold); Icon(painterResource(R.drawable.ic_fast_forward), null, Modifier.padding(start = 6.dp).size(18.dp), tint = Glow)
+                }
             }
-            p.gauge?.let { (kind, v) -> GaugeBar(kind, v, Modifier.align(if (kind == Gauge.VOLUME) Alignment.CenterEnd else Alignment.CenterStart).safeArea().padding(22.dp)) }
-            if (p.pinching) Text("${p.zoom.percent.roundToInt()}%", Modifier.align(Alignment.Center).pane(CircleShape).padding(horizontal = 24.dp, vertical = 10.dp), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            p.message?.let { Box(Modifier.align(Alignment.TopCenter).safeArea().padding(top = 18.dp)) { Notice(it) } }
+            Kept(p.gauge) { (kind, v), on ->
+                AnimatedVisibility(on, Modifier.align(if (kind == Gauge.VOLUME) Alignment.CenterEnd else Alignment.CenterStart).safeArea().padding(22.dp), enter = Motion.popIn(0.6f), exit = Motion.popOut()) { GaugeBar(kind, v) }
+            }
+            AnimatedVisibility(p.pinching, Modifier.align(Alignment.Center), enter = Motion.popIn(), exit = Motion.popOut()) {
+                Box(Modifier.pane(CircleShape).padding(horizontal = 24.dp, vertical = 10.dp)) { Rolling("${p.zoom.percent.roundToInt()}%", p.zoom.percent, Color.White, 28.sp) }
+            }
+            Kept(p.burst) { (way, seconds), on ->
+                AnimatedVisibility(on, Modifier.align(if (way < 0) Alignment.CenterStart else Alignment.CenterEnd).safeArea().padding(horizontal = 56.dp), enter = Motion.popIn(0.5f), exit = Motion.popOut()) {
+                    Column(Modifier.pane(RoundedCornerShape(30.dp)).padding(22.dp, 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(painterResource(if (way < 0) R.drawable.ic_fast_rewind else R.drawable.ic_fast_forward), null, Modifier.size(28.dp), tint = Glow)
+                        Rolling("$seconds s", seconds.toFloat(), Color.White, 15.sp)
+                    }
+                }
+            }
+            Kept(p.message) { text, on -> AnimatedVisibility(on, Modifier.align(Alignment.TopCenter).safeArea().padding(top = 18.dp), enter = Motion.dropIn(), exit = Motion.liftOut()) { Notice(text) } }
 
             // A tap beside the sheet closes it
             val sheet = p.screen == Screen.PANEL || p.screen == Screen.ZOOM
             if (sheet) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (p.panel == Panel.RESUME) p.back() else p.show(Screen.HIDDEN) } })
             AnimatedVisibility(
                 sheet, Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter),
-                enter = fadeIn() + if (wide) slideInHorizontally { it / 2 } else slideInVertically { it / 2 },
-                exit = fadeOut() + if (wide) slideOutHorizontally { it / 2 } else slideOutVertically { it / 2 }
+                enter = if (wide) Motion.sideIn() else Motion.riseIn(), exit = if (wide) Motion.sideOut() else Motion.sinkOut()
             ) {
                 Column(
                     (if (wide) Modifier.fillMaxHeight().width(350.dp) else Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * 0.62f))
-                        .safeArea().padding(10.dp).pane(RoundedCornerShape(30.dp)).pointerInput(Unit) { detectTapGestures { } }.padding(18.dp)
-                ) { Sheet(p, if (p.screen == Screen.ZOOM) Panel.SHAPE else p.panel) }
+                        .safeArea().padding(10.dp).pane(RoundedCornerShape(30.dp)).pointerInput(Unit) { detectTapGestures { } }.animateContentSize(Motion.normal()).padding(18.dp)
+                ) {
+                    AnimatedContent(if (p.screen == Screen.ZOOM) Panel.SHAPE else p.panel, transitionSpec = Motion.pages { targetState.deep >= initialState.deep }, label = "sheet") { panel -> Column { Sheet(p, panel) } }
+                }
             }
             p.error?.let { text ->
-                Column(Modifier.align(Alignment.Center).widthIn(max = 340.dp).padding(20.dp).pane(RoundedCornerShape(28.dp)).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.align(Alignment.Center).pop().widthIn(max = 340.dp).padding(20.dp).pane(RoundedCornerShape(28.dp)).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(text, color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center)
                     Row(Modifier.padding(top = 18.dp), Arrangement.spacedBy(10.dp)) { Chip("Back", false) { p.finish() }; Chip("Try again", true) { p.retry() } }
                 }
@@ -97,26 +124,63 @@ fun PhonePlayer(p: PlayerActivity) {
 
 @Composable
 private fun Tap(icon: Int, name: String, modifier: Modifier = Modifier, size: Dp = 22.dp, tint: Color = Color.White, onClick: () -> Unit) =
-    Box(modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = name) { onClick() }, contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), name, Modifier.size(size), tint = tint)
-    }
+    Box(modifier.size(44.dp).press(CircleShape, name, 0.84f, onClick = onClick), contentAlignment = Alignment.Center) { SwapIcon(icon, name, size, tint) }
+
+/** Shows the last value while it animates away. */
+@Composable
+private fun <T : Any> Kept(value: T?, content: @Composable (T, Boolean) -> Unit) {
+    var last by remember { mutableStateOf(value) }
+    if (value != null) last = value
+    last?.let { content(it, value != null) }
+}
 
 @Composable
-private fun TopAndMiddle(p: PlayerActivity) = Box(
-    Modifier.fillMaxSize().background(Color(0x4D000000))
-) {
+private fun SlideToUnlock(open: () -> Unit) {
+    val x = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val back = Motion.normal<Float>()
+    var held by remember { mutableStateOf(false) }
+    val t by animateFloatAsState(if (held) 1f else 0f, Motion.quick(), label = "knob")
+    val room = with(androidx.compose.ui.platform.LocalDensity.current) { 172.dp.toPx() }
+    Box(Modifier.size(228.dp, 56.dp).pane(CircleShape)) {
+        Text("Slide to unlock", Modifier.align(Alignment.Center).padding(start = 40.dp).graphicsLayer { alpha = (1f - x.value / room).coerceIn(0f, 1f); translationX = x.value * 0.25f }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Box(
+            Modifier.offset { androidx.compose.ui.unit.IntOffset(x.value.roundToInt(), 0) }.padding(5.dp).size(46.dp).clip(Morph(CircleShape, t)).background(Glow).pointerInput(Unit) {
+                fun settle() { held = false; scope.launch { x.animateTo(0f, back) } }
+                detectHorizontalDragGestures(onDragStart = { held = true }, onDragEnd = { if (x.value > room * 0.8f) open() else settle() }, onDragCancel = { settle() }) { c, by -> c.consume(); scope.launch { x.snapTo((x.value + by).coerceIn(0f, room)) } }
+            }, contentAlignment = Alignment.Center
+        ) { SwapIcon(if (x.value > room * 0.8f) R.drawable.ic_lock_open else R.drawable.ic_lock, "Slide to unlock", 20.dp, OnGlow) }
+    }
+}
+
+@Composable
+private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().background(Color(0x59000000))) {
+    val name = remember(p.title) { VideoName.parse(p.title) }
     Row(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
-        Text(niceName(p.title), Modifier.weight(1f).padding(horizontal = 6.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+            Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val detail = listOfNotNull(episodeText(name) ?: name.year?.toString(), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null).joinToString("  ·  ")
+            if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
+        }
+        if (p.list.size > 1) Tap(R.drawable.ic_view_list, "Videos in this folder") { p.openPanel(Panel.QUEUE) }
         Tap(R.drawable.ic_subtitles, "Subtitles") { p.openPanel(Panel.SUBTITLES) }
         Tap(R.drawable.ic_audiotrack, "Sound") { p.openPanel(Panel.AUDIO) }
+        Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
     }
-    if (!p.buffering) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(34.dp), Alignment.CenterVertically) {
-        Tap(R.drawable.ic_fast_rewind, "Back ${Prefs.seekStep} seconds", size = 28.dp) { p.seekBy(-p.seekStep(0)) }
-        Box(Modifier.pane(CircleShape, Color(0x8C000000)).clickable { p.togglePlay() }.size(60.dp), contentAlignment = Alignment.Center) {
-            AnimatedContent(p.playing, label = "play") { on -> Icon(painterResource(if (on) R.drawable.ic_pause else R.drawable.ic_play_arrow), if (on) "Pause" else "Play", Modifier.size(30.dp), tint = Color.White) }
+    if (!p.buffering) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
+        if (p.list.size > 1) Tap(R.drawable.ic_skip_previous, "Previous video", Modifier.pop(1).alpha(if (p.hasPrevious) 1f else 0.35f), 30.dp) { p.skip(-1) }
+        else Tap(R.drawable.ic_fast_rewind, "Back ${Prefs.seekStep} seconds", Modifier.pop(1), 28.dp) { p.seekBy(-p.seekStep(0)) }
+        // A circle while paused, a soft square while playing
+        val source = remember { MutableInteractionSource() }
+        val down by source.collectIsPressedAsState()
+        val morph by animateFloatAsState(if (down) 1.25f else if (p.playing) 0.85f else 0f, Motion.quick(), label = "play shape")
+        val size by animateFloatAsState(if (down) 0.88f else 1f, Motion.quick(), label = "play size")
+        Box(Modifier.pop().graphicsLayer { scaleX = size; scaleY = size }.pane(Morph(CircleShape, morph), Color(0x8C000000)).clickable(source, null) { p.togglePlay() }.size(66.dp), contentAlignment = Alignment.Center) {
+            SwapIcon(if (p.playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (p.playing) "Pause" else "Play", 33.dp, Color.White)
         }
-        Tap(R.drawable.ic_fast_forward, "Forward ${Prefs.seekStep} seconds", size = 28.dp) { p.seekBy(p.seekStep(0)) }
+        if (p.list.size > 1) Tap(R.drawable.ic_skip_next, "Next video", Modifier.pop(1).alpha(if (p.hasNext) 1f else 0.35f), 30.dp) { p.skip(1) }
+        else Tap(R.drawable.ic_fast_forward, "Forward ${Prefs.seekStep} seconds", Modifier.pop(1), 28.dp) { p.seekBy(p.seekStep(0)) }
     }
 }
 
@@ -139,35 +203,37 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
                         } while (e.changes.any { it.pressed })
                         p.endScrub()
                     }
-                }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing) }
-                Time(formatTime(p.duration))
+                }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering) }
+                Box(Modifier.press(CircleShape, "Time left or length") { Prefs.showLeft = !Prefs.showLeft }.padding(4.dp, 8.dp)) { Time(if (p.duration <= 0) (if (p.buffering) "" else "Live") else if (Prefs.showLeft) "-" + formatTime(p.duration - at) else formatTime(p.duration)) }
             }
-            if (full) Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            AnimatedVisibility(full, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) { Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Tap(R.drawable.ic_lock_open, "Lock the screen", size = 20.dp) { p.lock(true) }
                 Tap(R.drawable.ic_screen_rotation, "Rotate", size = 20.dp) { p.rotate() }
-                if (p.hasPrevious) Tap(R.drawable.ic_skip_previous, "Previous video") { p.skip(-1) }
-                if (p.hasNext) Tap(R.drawable.ic_skip_next, "Next video") { p.skip(1) }
-                Label("${p.zoom.percent.roundToInt()}%", "Zoom", p.zoom.percent != 100f || p.zoom.mode != AspectMode.FIT) { p.openPanel(Panel.SHAPE) }
-                Label(speedText(p.speed), "Speed", p.speed != 1f) { p.openPanel(Panel.SPEED) }
-            }
+                if (p.canShrink) Tap(R.drawable.ic_picture_in_picture_alt, "Small window", size = 20.dp) { p.shrink() }
+                Label("${p.zoom.percent.roundToInt()}%", p.zoom.percent, "Zoom", p.zoom.percent != 100f || p.zoom.mode != AspectMode.FIT) { p.openPanel(Panel.SHAPE) }
+                Label(speedText(p.speed), p.speed, "Speed", p.speed != 1f) { p.openPanel(Panel.SPEED) }
+            } }
         }
     }
 }
 
 @Composable private fun Time(t: String) = Text(t, color = Color(0xE6FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-@Composable private fun Label(text: String, name: String, changed: Boolean, onClick: () -> Unit) =
-    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 52.dp).clip(CircleShape).clickable(onClickLabel = name, onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(text, color = if (changed) Glow else Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+@Composable private fun Label(text: String, value: Float, name: String, changed: Boolean, onClick: () -> Unit) =
+    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 52.dp).press(CircleShape, name, 0.88f, onClick = onClick), contentAlignment = Alignment.Center) {
+        val ink by animateColorAsState(if (changed) Glow else Color.White, Motion.fade(), label = "ink")
+        Rolling(text, value, ink, 14.sp)
     }
 
 /** Slim column that fills up; past 100 % the extra loudness is drawn in the accent colour. */
 @Composable
-private fun GaugeBar(kind: Gauge, v: Int, modifier: Modifier) {
+private fun GaugeBar(kind: Gauge, v: Int) {
     val top = if (kind == Gauge.VOLUME) 200 else 100
-    Column(modifier.pane(CircleShape).padding(horizontal = 10.dp, vertical = 14.dp).width(34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("$v", color = if (v > 100) Glow else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    val fill by animateFloatAsState(v / top.toFloat(), Motion.quick(), label = "gauge")
+    val ink by animateColorAsState(if (v > 100) Glow else Color.White, Motion.quickFade(), label = "ink")
+    Column(Modifier.pane(CircleShape).padding(horizontal = 10.dp, vertical = 14.dp).width(34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Rolling("$v", v.toFloat(), ink, 13.sp)
         Box(Modifier.padding(vertical = 10.dp).size(5.dp, 120.dp).clip(CircleShape).background(Color(0x40FFFFFF))) {
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(v / top.toFloat()).background(if (v > 100) Glow else Color.White))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(fill.coerceIn(0f, 1f)).background(ink))
             if (kind == Gauge.VOLUME) Box(Modifier.align(Alignment.Center).fillMaxWidth().height(2.dp).background(Color.Black))
         }
         Icon(painterResource(if (kind == Gauge.VOLUME) R.drawable.ic_volume_up else R.drawable.ic_light_mode), null, Modifier.size(18.dp), tint = Color.White)
@@ -176,11 +242,24 @@ private fun GaugeBar(kind: Gauge, v: Int, modifier: Modifier) {
 
 // ---------------------------------------------------------------- sheets
 
+/** A pill that turns into a soft square when it is chosen, with the colour following. */
 @Composable
-fun Chip(text: String, selected: Boolean, font: FontFamily? = null, onClick: () -> Unit) = Text(
-    text, Modifier.clip(CircleShape).background(if (selected) Glow else palette.chip).clickable(onClick = onClick).padding(horizontal = 15.dp, vertical = 9.dp),
-    color = if (selected) OnGlow else Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = font, maxLines = 1
-)
+fun Chip(text: String, selected: Boolean, font: FontFamily? = null, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    val down by source.collectIsPressedAsState()
+    val t by animateFloatAsState(if (down) 1.2f else if (selected) 0.8f else 0f, Motion.quick(), label = "shape")
+    val size by animateFloatAsState(if (down) 0.93f else 1f, Motion.quick(), label = "size")
+    val side by animateDpAsState(if (selected) 18.dp else 15.dp, Motion.quick(), label = "side")
+    val back by animateColorAsState(if (selected) Glow else palette.chip, Motion.fade(), label = "back")
+    val ink by animateColorAsState(if (selected) OnGlow else Paper, Motion.fade(), label = "ink")
+    val shape = Morph(CircleShape, t)
+    Text(
+        text, Modifier.graphicsLayer { scaleX = size; scaleY = size }.onFocusChanged { focused = it.isFocused }.border(2.5.dp, if (focused) Paper else Color.Transparent, shape)
+            .clip(shape).background(back).clickable(source, null, onClick = onClick).padding(horizontal = side.coerceAtLeast(0.dp), vertical = 10.dp),
+        color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, fontFamily = font, maxLines = 1
+    )
+}
 
 @Composable
 fun ChipRow(content: @Composable RowScope.() -> Unit) =
@@ -194,14 +273,14 @@ fun SliderLine(name: String, value: String, v: Float, range: ClosedFloatingPoint
 
 @Composable
 private fun Choice(text: String, selected: Boolean, note: String? = null, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (selected) Color(0x26FFB877) else Color.Transparent).clickable(onClick = onClick).padding(12.dp, 11.dp),
+    Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f, onClick = onClick).background(animateColorAsState(if (selected) Color(0x26FFB877) else Color.Transparent, Motion.fade(), label = "back").value).padding(12.dp, 11.dp),
     verticalAlignment = Alignment.CenterVertically
 ) {
     Column(Modifier.weight(1f)) {
         Text(text, color = if (selected) Glow else Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (note != null) Text(note, color = Color(0xCCFFFFFF), fontSize = 12.sp)
     }
-    if (selected) Icon(painterResource(R.drawable.ic_check), "Selected", Modifier.size(18.dp), tint = Glow)
+    AnimatedVisibility(selected, enter = Motion.popIn(0.2f), exit = Motion.popOut(0.2f)) { Icon(painterResource(R.drawable.ic_check), "Selected", Modifier.size(18.dp), tint = Glow) }
 }
 
 @Composable
@@ -240,7 +319,6 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     var v by remember { mutableIntStateOf(p.volume) }
                     SliderLine("Volume, up to 200%", "$v%", v.toFloat(), 0f..200f, 100f) { x -> v = x.roundToInt(); p.changeVolume(v) }
                     if (p.audioDelaySupported) SliderLine("Timing", delayText(p.audioDelay), p.audioDelay.toFloat(), -2000f..2000f, 0f) { x -> p.changeAudioDelay((x / 50).roundToInt() * 50L) }
-                    Choice("Picture or sound problem?", false, "Try another way to play this video") { p.switchEngine(); p.show(Screen.HIDDEN) }
                 }
             }
             Panel.SUBTITLES -> {
@@ -252,10 +330,32 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }
                 }
             }
+            Panel.QUEUE -> items(p.list) { path ->
+                val n = remember(path) { VideoName.parse(path.substringAfterLast('/').substringBeforeLast('.')) }
+                val now = path == p.uri
+                Row(Modifier.fillMaxWidth().press(RoundedCornerShape(18.dp), depth = 0.97f) { p.play(path) }.background(if (now) Color(0x26FFB877) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Thumb(path, Modifier.size(96.dp, 56.dp).clip(RoundedCornerShape(13.dp)))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(n.episode?.let { "Episode $it" } ?: n.text, color = if (now) Glow else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(if (now) "Playing" else Resume.get(path)?.let { "${longTime(it.dur - it.pos)} left" } ?: if (Seen.finished(path)) "Watched" else n.title, color = Color(0xB3FFFFFF), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Panel.MORE -> item {
+                Text("Sleep timer", color = Color(0xD9FFFFFF), fontSize = 13.sp)
+                ChipRow {
+                    Chip("Off", p.sleep == 0) { p.sleepIn(0) }; Chip("After this video", p.sleep < 0) { p.sleepIn(-1) }
+                    listOf(15, 30, 45, 60).forEach { m -> Chip("$m min", p.sleep == m) { p.sleepIn(m) } }
+                }
+                Choice("Start from the beginning", false) { p.restart(); p.show(Screen.HIDDEN) }
+                Choice("Play the next video automatically", Prefs.autoNext) { Prefs.autoNext = !Prefs.autoNext }
+                Choice("Picture or sound problem?", false, "Try another way to play this video") { p.switchEngine(); p.show(Screen.HIDDEN) }
+            }
             Panel.SUB_STYLE -> item { SubtitleStyle { p.subtitleStyleChanged() } }
             Panel.SUB_SEARCH -> {
                 item {
                     ChipRow { Chip(OnlineSubs.languageLabel(Prefs.subLanguage), true) { p.chooseSubtitleLanguage() }; Chip("“${OnlineSubs.words}”", false) { p.editSubtitleWords() } }
+                    if (OnlineSubs.busy) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { Waiting(size = 48.dp) }
                     if (OnlineSubs.status.isNotEmpty()) Text(OnlineSubs.status, Modifier.padding(12.dp), color = Quiet, fontSize = 14.sp)
                 }
                 items(OnlineSubs.results) { s -> Choice(s.release, false, subtitleNotes(s)) { p.downloadSubtitle(s) } }
@@ -282,7 +382,9 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
     Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
         subtitleColors.forEach { (name, c) ->
             val on = Prefs.subColor == c.toInt()
-            Box(Modifier.size(34.dp).border(2.dp, if (on) Glow else Color.Transparent, CircleShape).padding(5.dp).clip(CircleShape).background(Color(c)).clickable(onClickLabel = name) { set { Prefs.subColor = c.toInt() } })
+            val ring by animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
+            val t by animateFloatAsState(if (on) 1f else 0f, Motion.quick(), label = "dot")
+            Box(Modifier.size(36.dp).press(CircleShape, name, 0.85f) { set { Prefs.subColor = c.toInt() } }.border(ring.coerceAtLeast(0.dp), if (ring > 0.2.dp) Glow else Color.Transparent, Morph(CircleShape, t)).padding(6.dp).clip(Morph(CircleShape, t)).background(Color(c)))
         }
     }
     ChipRow {
@@ -297,17 +399,18 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
 // ---------------------------------------------------------------- gestures
 
 /**
- * Tap: controls. Double tap: skip at the sides, pause in the middle. Two fingers: zoom, always from the centre.
+ * Tap: controls. Hold: double speed. Double tap: skip at the sides, pause in the middle. Two fingers: zoom, always from the centre.
  * One finger: sideways seeks with a live picture, up / down is brightness (left half) or volume (right half).
  */
 private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
     .pointerInput(Unit) {
         detectTapGestures(
             onTap = { p.show(if (p.screen == Screen.HIDDEN) Screen.CONTROLS else Screen.HIDDEN) },
+            onLongPress = { if (p.screen != Screen.PANEL) p.hold(true) },
             onDoubleTap = { o ->
                 when {
-                    o.x < size.width / 3f -> p.seekBy(-p.seekStep(0))
-                    o.x > size.width * 2 / 3f -> p.seekBy(p.seekStep(0))
+                    o.x < size.width / 3f -> p.jump(-1)
+                    o.x > size.width * 2 / 3f -> p.jump(1)
                     else -> p.togglePlay()
                 }
             }
@@ -334,7 +437,7 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
                         raw = (raw * ev.calculateZoom()).coerceIn(Zoom.MIN, Zoom.MAX)
                         p.changeZoom(p.zoom.copy(percent = raw.roundToInt().toFloat()), save = false)
                         ev.changes.forEach { it.consume() }
-                    } else if (!p.pinching && usable) {
+                    } else if (!p.pinching && !p.holding && usable) {
                         val d = fingers[0].position - down.position
                         if (axis == 0 && d.getDistance() > viewConfiguration.touchSlop * 1.5f) axis = if (abs(d.x) > abs(d.y)) 1 else 2
                         if (axis == 1 && p.duration > 0) p.scrubTo(from + (d.x / size.width * minOf(90_000L, p.duration)).toLong()) // across the screen = 90 s
@@ -346,6 +449,7 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
                     }
                 }
             } finally {
+                p.hold(false)
                 if (axis == 1) p.endScrub()
                 if (p.pinching) { p.pinching = false; p.saveZoom() }
             }

@@ -1,5 +1,6 @@
 package com.pulseplayer.app
 
+import androidx.compose.ui.graphics.graphicsLayer
 import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -116,17 +117,24 @@ val themeNames = listOf("System", "Light", "Dark")
 @Composable
 fun wantsDark(tv: Boolean): Boolean = when (Prefs.theme) { 1 -> false; 2 -> true; else -> tv || androidx.compose.foundation.isSystemInDarkTheme() }
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val Figtree = androidx.compose.ui.text.font.FontFamily(listOf(400, 500, 600, 700, 800).map { w ->
+    androidx.compose.ui.text.font.Font(R.font.figtree, FontWeight(w), variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w)))
+})
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppTheme(dark: Boolean = true, content: @Composable () -> Unit) {
     val p = if (dark) Night else Day
     val base = if (dark) darkColorScheme() else androidx.compose.material3.lightColorScheme()
     CompositionLocalProvider(LocalPalette provides p) {
-        MaterialTheme(
-            base.copy(
+        androidx.compose.material3.MaterialExpressiveTheme(
+            motionScheme = androidx.compose.material3.MotionScheme.expressive(),
+            colorScheme = base.copy(
                 primary = p.accentText, onPrimary = if (dark) OnGlow else Color.White, background = p.ink, surface = p.ink,
                 surfaceContainer = p.raised, surfaceContainerHigh = p.raisedMore, surfaceContainerHighest = p.raisedMore, onSurface = p.paper, onSurfaceVariant = p.quiet
-            ), content = content
-        )
+            )
+        ) { androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontFamily = Figtree), content) }
     }
 }
 
@@ -322,17 +330,36 @@ object Thumbs {
     fun ready(path: String): Bitmap? = memory.get(path)
     suspend fun get(ctx: Context, path: String): Bitmap? = memory.get(path) ?: withContext(worker) { load(ctx, path) }?.also { memory.put(path, it) }
 
+    /** Contrast plus some brightness, measured on a tiny copy. */
+    private fun liveliness(b: Bitmap): Float {
+        val t = Bitmap.createScaledBitmap(b, 16, 9, true)
+        val px = IntArray(144); t.getPixels(px, 0, 16, 0, 0, 16, 9)
+        val light = px.map { ((it shr 16 and 255) * 3 + (it shr 8 and 255) * 6 + (it and 255)) / 10f }
+        val mean = light.average().toFloat()
+        val spread = kotlin.math.sqrt(light.map { (it - mean) * (it - mean) }.average()).toFloat()
+        return spread + minOf(mean, 110f) * 0.35f - if (mean > 225) 60 else 0
+    }
+
     private fun load(ctx: Context, path: String): Bitmap? {
         if (!path.startsWith("/")) return null
         val src = File(path)
-        val cache = File(ctx.cacheDir, "thumb-${path.hashCode()}-${src.length()}.jpg")
+        val cache = File(ctx.cacheDir, "thumb2-${path.hashCode()}-${src.length()}.jpg")
         if (cache.exists()) return if (cache.length() == 0L) null else BitmapFactory.decodeFile(cache.path)
         val r = MediaMetadataRetriever()
         val bmp = runCatching {
             r.setDataSource(path)
             val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-            val at = minOf(ms / 10, 300_000) * 1000
-            if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640) else r.getFrameAtTime(at)
+            // Episodes often share the same dark opening: look further in until a bright, detailed picture turns up
+            var best: Bitmap? = null
+            var bestScore = -1f
+            for (part in if (ms < 60_000) listOf(0.2f) else listOf(0.12f, 0.31f, 0.47f)) {
+                val at = (ms * part).toLong() * 1000
+                val f = (if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640) else r.getFrameAtTime(at)) ?: continue
+                val score = liveliness(f)
+                if (score > bestScore) { best = f; bestScore = score }
+                if (score > 60) break
+            }
+            best
         }.getOrNull()
         runCatching { r.release() }
         // An empty file remembers "no picture", so the failed attempt is not repeated
@@ -353,8 +380,11 @@ fun rememberThumb(path: String?): Bitmap? {
 @Composable
 fun Thumb(path: String, modifier: Modifier) {
     val bmp = rememberThumb(path)
+    val seen = remember(path) { androidx.compose.animation.core.Animatable(if (bmp != null) 1f else 0f) }
+    val spec = Motion.normal<Float>()
+    LaunchedEffect(bmp != null) { if (bmp != null) seen.animateTo(1f, spec) }
     Box(modifier.background(RaisedMore), contentAlignment = Alignment.Center) {
-        if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (bmp != null) Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize().graphicsLayer { alpha = seen.value.coerceIn(0f, 1f); val z = 1.08f - 0.08f * seen.value; scaleX = z; scaleY = z }, contentScale = ContentScale.Crop)
         else Icon(painterResource(R.drawable.ic_movie), null, Modifier.size(26.dp), tint = Quiet)
     }
 }
@@ -376,7 +406,7 @@ fun SeekPreview(p: PlayerActivity, width: Dp, modifier: Modifier = Modifier) {
     val fraction = if (p.duration > 0) at.toFloat() / p.duration else 0f
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val x = (maxWidth * fraction - width / 2).coerceIn(0.dp, (maxWidth - width).coerceAtLeast(0.dp))
-        Column(Modifier.offset(x = x).width(width), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.offset(x = x).width(width).pop(from = 0.75f), horizontalAlignment = Alignment.CenterHorizontally) {
             p.previews.frame?.let {
                 Image(it, null, Modifier.fillMaxWidth().heightIn(max = width).aspectRatio((it.width.toFloat() / it.height).coerceAtLeast(0.6f))
                     .clip(RoundedCornerShape(14.dp)).border(1.5.dp, Color(0xCCFFFFFF), RoundedCornerShape(14.dp)), contentScale = ContentScale.Crop)
@@ -386,18 +416,41 @@ fun SeekPreview(p: PlayerActivity, width: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** Thin track that thickens while it is used. */
+/**
+ * Expressive track: an upright handle with a gap around it. It thickens while it is used,
+ * and with [wave] the played part moves gently for as long as the video runs.
+ */
 @Composable
-fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark: Float? = null) {
+fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark: Float? = null, wave: Boolean = false, bold: Boolean = false) {
     val colors = palette
-    val thick by androidx.compose.animation.core.animateDpAsState(if (active) 8.dp else 3.dp, label = "track")
-    Canvas(modifier.fillMaxWidth().height(20.dp)) {
-        val h = thick.toPx(); val y = (size.height - h) / 2; val r = CornerRadius(h / 2)
-        val w = size.width * fraction.coerceIn(0f, 1f)
-        drawRoundRect(colors.paper.copy(alpha = 0.28f), Offset(0f, y), Size(size.width, h), r)
-        drawRoundRect(Glow, Offset(0f, y), Size(w, h), r)
-        if (mark != null) drawRoundRect(colors.paper, Offset(size.width * mark - 1.dp.toPx(), center.y - 6.dp.toPx()), Size(2.dp.toPx(), 12.dp.toPx()), CornerRadius(2f))
-        drawCircle(if (colors.dark) Color.White else colors.accentText, if (active) 7.dp.toPx() else 5.dp.toPx(), Offset(w.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), center.y))
+    val thick by androidx.compose.animation.core.animateDpAsState(if (bold) (if (active) 18.dp else 14.dp) else if (active) 9.dp else 4.dp, Motion.quick(), label = "track")
+    val grip by androidx.compose.animation.core.animateDpAsState(if (active) 3.dp else 4.dp, Motion.quick(), label = "grip")
+    val tall by androidx.compose.animation.core.animateDpAsState(if (bold) 32.dp else if (active) 26.dp else 16.dp, Motion.quick(), label = "tall")
+    val swing by androidx.compose.animation.core.animateFloatAsState(if (wave && !active) 1f else 0f, Motion.slow(), label = "wave")
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(wave) { if (wave) { var last = withFrameMillis { it }; while (true) withFrameMillis { now -> phase = (phase + (now - last) / 1400f) % 1f; last = now } } }
+    val line = remember { androidx.compose.ui.graphics.Path() }
+    Canvas(modifier.fillMaxWidth().height(34.dp)) {
+        val y = center.y; val h = thick.toPx(); val g = grip.toPx(); val gap = 4.dp.toPx() + g / 2
+        val x = (size.width * fraction.coerceIn(0f, 1f)).coerceIn(g / 2, size.width - g / 2)
+        val small = CornerRadius(2.dp.toPx())
+        fun bar(from: Float, to: Float, c: Color, left: CornerRadius, right: CornerRadius) {
+            if (to - from < 1f) return
+            line.rewind(); line.addRoundRect(androidx.compose.ui.geometry.RoundRect(from, y - h / 2, to, y + h / 2, left, right, right, left)); drawPath(line, c)
+        }
+        val round = CornerRadius(h / 2)
+        bar(x + gap, size.width, colors.paper.copy(alpha = 0.26f), small, round)
+        if (swing > 0.02f && x - gap > h) {
+            val length = 26.dp.toPx(); val high = 2.6.dp.toPx() * swing
+            line.rewind()
+            var at = h / 2
+            line.moveTo(at, y + high * kotlin.math.sin((at / length - phase) * 6.2832f))
+            while (at < x - gap - h / 2) { at += 3f; line.lineTo(at, y + high * kotlin.math.sin((at / length - phase) * 6.2832f)) }
+            drawPath(line, Glow, style = androidx.compose.ui.graphics.drawscope.Stroke(h, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        } else bar(0f, x - gap, Glow, round, small)
+        if (mark != null) drawCircle(if (fraction > mark) OnGlow else colors.paper, 2.dp.toPx(), Offset(size.width * mark, y))
+        val k = tall.toPx()
+        drawRoundRect(if (colors.dark) Color.White else colors.accentText, Offset(x - g / 2, y - k / 2), Size(g, k), CornerRadius(g / 2))
     }
 }
 
@@ -407,7 +460,7 @@ fun TouchSlider(value: Float, range: ClosedFloatingPointRange<Float>, modifier: 
     val change by rememberUpdatedState(onChange)
     var held by remember { mutableStateOf(false) }
     val span = range.endInclusive - range.start
-    Box(modifier.height(40.dp).pointerInput(range) {
+    Box(modifier.height(44.dp).pointerInput(range) {
         awaitEachGesture {
             var x = awaitFirstDown().also { it.consume() }.position.x
             held = true
@@ -419,7 +472,11 @@ fun TouchSlider(value: Float, range: ClosedFloatingPointRange<Float>, modifier: 
             } while (e.changes.any { it.pressed })
             held = false
         }
-    }, contentAlignment = Alignment.Center) { Track((value - range.start) / span, held, mark = mark?.let { (it - range.start) / span }) }
+    }, contentAlignment = Alignment.Center) {
+        // Jumps (chips, reset) glide; a dragging finger is followed directly
+        val glide by androidx.compose.animation.core.animateFloatAsState((value - range.start) / span, if (held) androidx.compose.animation.core.snap() else Motion.normal(), label = "slider")
+        Track(glide, held, mark = mark?.let { (it - range.start) / span }, bold = true)
+    }
 }
 
 val subtitleColors = listOf("White" to 0xFFFFFFFF, "Yellow" to 0xFFFFE94D, "Green" to 0xFF8CF58C, "Cyan" to 0xFF80E8FF, "Pink" to 0xFFFFB0C8, "Grey" to 0xFFBDBDBD)
@@ -439,6 +496,11 @@ fun sizeText(b: Long) = if (b >= 1_000_000_000) "%.1f GB".format(b / 1e9) else i
 /** "Big.Buck.Bunny.2008.720p" reads better as "Big Buck Bunny 2008". */
 fun niceName(raw: String): String = VideoName.parse(raw).text
 fun folderName(path: String): String = if (path.trimEnd('/') == "/storage/emulated/0") "Internal storage" else path.trimEnd('/').substringAfterLast('/')
+/** "1 h 13 min" */
+fun longTime(ms: Long): String { val m = ms / 60_000; return if (m >= 60) "${m / 60} h ${m % 60} min" else if (m > 0) "$m min" else "${(ms / 1000).coerceAtLeast(0)} s" }
+fun episodeText(n: VideoName): String? = n.episode?.let { e -> if (n.season != null) "S${n.season} E$e" else "Episode $e" }
+/** Folder names of downloads are as messy as file names; ordinary ones stay as they are. */
+fun niceFolder(path: String): String = folderName(path).let { if (it.length > 24) niceName(it) else it }
 fun qualityText(h: Int) = when { h >= 2000 -> "4K"; h >= 1400 -> "1440p"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h > 0 -> "${h}p"; else -> null }
 
 /** Extra facts under an online subtitle. */

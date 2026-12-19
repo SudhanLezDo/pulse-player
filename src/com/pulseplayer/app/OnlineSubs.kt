@@ -31,10 +31,12 @@ data class VideoName(val title: String, val season: Int?, val episode: Int?, val
     companion object {
         private val EPISODE = Regex("(?i)(?<![a-z0-9])(?:s(\\d{1,2})[ ._-]*e(\\d{1,3})|(\\d{1,2})x(\\d{2,3}))(?!\\d)")
         private val YEAR = Regex("(?<!\\d)(?:19|20)\\d{2}(?!\\d|x\\d)")
-        private val NOISE = Regex("(?i)(?<![a-z0-9])(?:2160p|1080p|720p|480p|4k|uhd|bluray|blu-ray|brrip|bdrip|webrip|web-dl|web|hdrip|hdtv|dvdrip|dvdscr|x264|x265|h264|h265|hevc|remux|proper|extended|unrated)(?![a-z0-9])")
+        private val NOISE = Regex("(?i)(?<![a-z0-9])(?:2160p|1080p|720p|480p|4k|uhd|bluray|blu-ray|brrip|bdrip|webrip|web-dl|web|hdrip|hdtv|dvdrip|dvdscr|x264|x265|h264|h265|hevc|remux|proper|extended|unrated|10bit|8bit|hdr|hdr10|uncut|s\\d{2})(?![a-z0-9])")
+        private val SITE = Regex("(?i)^\\s*(?:\\[[^]]*]\\s*)?www\\.\\S+\\s*-\\s*")
         private fun clean(s: String) = s.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").replace(Regex("[._\\[\\]()-]+"), " ").replace(Regex("\\s+"), " ").trim()
 
-        fun parse(raw: String, folder: String = ""): VideoName {
+        fun parse(input: String, folder: String = ""): VideoName {
+            val raw = input.replace(SITE, "")
             val ep = EPISODE.find(raw)
             // A year at the very start is the title itself ("2012", "1917")
             val year = YEAR.findAll(raw).lastOrNull { it.range.first > 0 && clean(raw.take(it.range.first)).isNotEmpty() }
@@ -42,7 +44,7 @@ data class VideoName(val title: String, val season: Int?, val episode: Int?, val
             val end = listOfNotNull(ep?.range?.first, year?.range?.first, noise?.range?.first).minOrNull() ?: raw.length
             val title = clean(raw.take(end)).ifEmpty { clean(folder) }.ifEmpty { clean(raw) }
             val g = ep?.groupValues
-            return VideoName(title, g?.let { (it[1] + it[3]).toInt() }, g?.let { (it[2] + it[4]).toInt() }, year?.value?.toInt())
+            return VideoName(title.replaceFirstChar { c -> c.uppercase() }, g?.let { (it[1] + it[3]).toInt() }, g?.let { (it[2] + it[4]).toInt() }, year?.value?.toInt())
         }
     }
 }

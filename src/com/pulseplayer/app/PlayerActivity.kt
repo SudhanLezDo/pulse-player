@@ -28,7 +28,11 @@ import kotlin.math.abs
 
 enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
 enum class Gauge { VOLUME, BRIGHTNESS }
-enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), SUB_LANGUAGE("Subtitle language"), AUDIO("Audio"), SPEED("Speed"), SHAPE("Picture size"), RESUME("Resume?") }
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), SUB_LANGUAGE("Subtitle language"), AUDIO("Audio"), SPEED("Speed"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder");
+
+    /** Pages inside another page slide in from the side. */
+    val deep get() = when (this) { SUB_LANGUAGE -> 2; SUB_STYLE, SUB_SEARCH -> 1; else -> 0 }
+}
 
 class PlayerActivity : ComponentActivity(), EngineListener {
     private lateinit var root: FrameLayout
@@ -68,7 +72,12 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     val previews by lazy { Previews(this) }
     var uri = ""; private set
     private var newSubtitle: File? = null // just downloaded: switch it on
-    private var list: List<String> = emptyList()
+    var list by mutableStateOf<List<String>>(emptyList()); private set
+    val number get() = list.indexOf(uri) + 1
+    /** Minutes until the player stops, 0 = off. */
+    var sleep by mutableIntStateOf(0); private set
+    var holding by mutableStateOf(false); private set
+    var small by mutableStateOf(false); private set // picture in picture
     private var videoW = 0f
     private var videoH = 0f
     private var startedOnMpv = false
@@ -151,7 +160,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     private fun start(i: Intent) {
         val data = i.data ?: return finish()
-        val path = if (data.scheme == "file") data.path!! else data.toString()
+        // The same file can be named in several ways; progress belongs to one of them
+        val path = if (data.scheme == "file") data.path!!.replaceFirst(Regex("^/(sdcard|mnt/sdcard)/"), "/storage/emulated/0/") else data.toString()
         load(path)
     }
 
@@ -171,6 +181,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         videoW = 0f; videoH = 0f; picture = null
         cancelScrub(); previews.open(path)
         resumeAt = Resume.get(path)?.pos ?: 0
+        Seen.open(path)
         if (resumeAt > 0 && Prefs.askResume) {
             closeEngine()
             panel = Panel.RESUME; screen = Screen.PANEL
@@ -240,6 +251,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     override fun onEnded() {
         Resume.save(uri, title, duration, duration)
+        if (sleep < 0) { finish(); return }
         if (Prefs.autoNext && hasNext) root.post { skip(1) } else finish()
     }
     override fun onFail(message: String) {
@@ -294,6 +306,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     fun changeZoom(z: Zoom, save: Boolean = true) {
+        if (z.percent == 100f && zoom.percent != 100f) buzz()
         zoom = z.copy(percent = z.percent.coerceIn(Zoom.MIN, Zoom.MAX))
         place()
         if (save) saveZoom()
@@ -301,6 +314,47 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun saveZoom() = ZoomStore.save(uri, zoom)
     fun zoomForFolder() { ZoomStore.saveForFolder(uri, zoom); toast("Saved for every video in this folder") }
     val isLocal get() = uri.startsWith("/")
+
+    // ---- extras
+    private val sleepNow = Runnable { engine?.setPlaying(false); saveProgress(); finish() }
+    /** [minutes] 0 = off, -1 = after this video. */
+    fun sleepIn(minutes: Int) {
+        sleep = minutes
+        root.removeCallbacks(sleepNow)
+        if (minutes > 0) root.postDelayed(sleepNow, minutes * 60_000L)
+        toast(when { minutes == 0 -> "Sleep timer off"; minutes < 0 -> "Stops after this video"; else -> "Stops in $minutes minutes" })
+    }
+    /** Double tap at a side: the seconds add up while you keep tapping. */
+    var burst by mutableStateOf<Pair<Int, Int>?>(null); private set
+    private val clearBurst = Runnable { burst = null }
+    fun jump(way: Int) {
+        burst = way to (burst?.takeIf { it.first == way }?.second ?: 0) + Prefs.seekStep
+        root.removeCallbacks(clearBurst); root.postDelayed(clearBurst, 750)
+        buzz()
+        seekBy(way * seekStep(0))
+    }
+    fun hold(on: Boolean) {
+        if (holding == on || (on && !playing)) return
+        holding = on
+        engine?.setSpeed(if (on) 2f else speed)
+        if (on) buzz()
+    }
+    fun buzz() { compose.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+    fun play(path: String) { if (path != uri) load(path); show(Screen.HIDDEN) }
+    fun liftSubtitles(share: Float) { engine?.liftSubtitles(share) }
+
+    val canShrink get() = !isTv && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    fun shrink() {
+        screen = Screen.HIDDEN
+        val w = videoW.coerceAtLeast(1f); val h = videoH.coerceAtLeast(1f)
+        val ratio = if (w / h > 2.35f) android.util.Rational(235, 100) else if (w / h < 0.43f) android.util.Rational(43, 100) else android.util.Rational(w.toInt(), h.toInt())
+        runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build()) }
+    }
+    override fun onPictureInPictureModeChanged(inPip: Boolean, config: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, config)
+        small = inPip
+        if (inPip) screen = Screen.HIDDEN
+    }
 
     // ---- actions
     fun togglePlay() { engine?.let { it.setPlaying(!it.playing) }; wake() }
@@ -315,6 +369,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         get() = if (boost > 100) boost else audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     fun changeVolume(v: Int) {
         val level = v.coerceIn(0, 200)
+        if ((level > 100) != (volume > 100)) buzz()
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val step = Math.round(minOf(level, 100) * max / 100f)
         if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != step) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
@@ -423,7 +478,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     fun back() {
         when {
-            locked -> toast("Tap the lock to unlock")
+            locked -> toast("Slide to unlock")
             screen == Screen.PANEL && panel == Panel.SUB_STYLE -> openPanel(Panel.SUBTITLES)
             screen == Screen.PANEL && panel == Panel.SUB_SEARCH -> openPanel(Panel.SUBTITLES)
             screen == Screen.PANEL && panel == Panel.SUB_LANGUAGE -> openPanel(Panel.SUB_SEARCH)
@@ -521,6 +576,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     override fun onDestroy() {
         root.removeCallbacks(tick)
+        root.removeCallbacks(sleepNow)
         closeEngine()
         previews.close()
         frost.stop()
@@ -528,8 +584,11 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     companion object {
-        fun open(ctx: Context, path: String) = ctx.startActivity(
-            Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))
-        )
+        /** [from] = where the tapped picture is on the screen: the player grows out of it. */
+        fun open(ctx: Context, path: String, view: View? = null, from: android.graphics.Rect? = null) {
+            val i = Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))
+            val grow = if (view != null && from != null && !from.isEmpty) android.app.ActivityOptions.makeScaleUpAnimation(view, from.left, from.top, from.width(), from.height()).toBundle() else null
+            ctx.startActivity(i, grow)
+        }
     }
 }

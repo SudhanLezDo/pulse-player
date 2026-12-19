@@ -1,5 +1,10 @@
 package com.pulseplayer.app
 
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -26,7 +31,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -49,13 +53,16 @@ import java.io.File
 /** The focused item grows and turns bright, which can be seen from the sofa. */
 @Composable
 fun Focusable(
-    onClick: () -> Unit, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(18.dp), color: Color = Raised, focusedColor: Color = Paper,
+    onClick: () -> Unit, modifier: Modifier = Modifier, shape: CornerBasedShape = RoundedCornerShape(18.dp), color: Color = Raised, focusedColor: Color = Paper,
     grow: Float = 1.05f, content: @Composable BoxScope.(Boolean) -> Unit
 ) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) grow else 1f, label = "focus")
-    Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape).background(if (focused) focusedColor else color).clickable(source, null, onClick = onClick)) { content(focused) }
+    val down by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (down) 0.96f else if (focused) grow else 1f, Motion.quick(), label = "focus")
+    val t by animateFloatAsState(if (down) 1.2f else if (focused) 0.7f else 0f, Motion.quick(), label = "shape")
+    val back by animateColorAsState(if (focused) focusedColor else color, Motion.quickFade(), label = "back")
+    Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale }.clip(Morph(shape, t)).background(back).clickable(source, null, onClick = onClick)) { content(focused) }
 }
 
 @Composable
@@ -76,7 +83,7 @@ fun OptionRow(label: String, value: String?, selected: Boolean, modifier: Modifi
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), color = ink, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             if (value != null) Text(if (step != null && focused) "◀  $value  ▶" else value, color = if (focused) Ink else AccentText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (selected) Icon(painterResource(R.drawable.ic_check), "Selected", Modifier.padding(start = 8.dp).size(18.dp), tint = if (focused) Ink else AccentText)
+            if (selected) Icon(painterResource(R.drawable.ic_check), "Selected", Modifier.padding(start = 8.dp).pop().size(18.dp), tint = if (focused) Ink else AccentText)
         }
     }
 }
@@ -87,6 +94,7 @@ private sealed interface Place {
     data object Start : Place
     data object Options : Place
     data class Folder(val dir: File, val name: String) : Place
+    data class Show(val title: String) : Place
 }
 private data class Spot(val title: String, val detail: String)
 
@@ -97,11 +105,12 @@ fun TvHome(refresh: Int) {
     var spot by remember { mutableStateOf(Spot("Pulse Player", "")) }
     LaunchedEffect(refresh) { Update.check(force = false) }
     Box(Modifier.fillMaxSize().background(Ink)) {
-        when (val place = stack.last()) {
+        AnimatedContent(stack.last() to stack.size, transitionSpec = Motion.pages { targetState.second >= initialState.second }, label = "tv page") { (place, _) -> when (place) {
             Place.Start -> TvStart(refresh, spot, { spot = it }) { stack.add(it) }
             Place.Options -> TvOptions()
             is Place.Folder -> TvFolder(place, refresh, { spot = it }) { stack.add(it) }
-        }
+            is Place.Show -> TvShow(place.title, refresh)
+        } }
     }
 }
 
@@ -115,8 +124,11 @@ private fun TvStart(refresh: Int, spot: Spot, light: (Spot) -> Unit, go: (Place)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(48.dp, 30.dp, 48.dp, 0.dp).height(112.dp)) {
             Column(Modifier.weight(1f)) {
+                val turn = Motion.riseIn(); val leave = Motion.popOut(0.95f)
+                AnimatedContent(spot, transitionSpec = { turn togetherWith leave }, label = "spot") { spot -> Column {
                 Text(spot.title, color = Paper, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp)
                 Text(spot.detail, Modifier.padding(top = 4.dp), color = Quiet, fontSize = 15.sp, maxLines = 1)
+                } }
             }
             Update.available?.let { u -> PillButton(Update.status.ifEmpty { "Update to ${u.name}" }, Modifier.padding(end = 10.dp)) { scope.launch { Update.install(ctx) } } }
             Focusable({ go(Place.Options) }, Modifier, CircleShape, Raised) { f -> Icon(painterResource(R.drawable.ic_settings), "Settings", Modifier.padding(11.dp).size(20.dp), tint = if (f) Ink else Paper) }
@@ -126,6 +138,12 @@ private fun TvStart(refresh: Int, spot: Spot, light: (Spot) -> Unit, go: (Place)
                 items(d.recent, key = { it.path }) { r ->
                     TvVideo(r.path, niceName(r.title), r.pos.toFloat() / r.dur.coerceAtLeast(1), if (r == d.recent.first()) Modifier.focusRequester(first) else Modifier) { light(Spot(niceName(r.title), "${formatTime(r.dur - r.pos)} left")) }
                 }
+            }
+            if (d.series.isNotEmpty()) shelf("Series") {
+                items(d.series, key = { it.title }) { s -> TvVideo(s.next.path, s.title, 0f, open = { go(Place.Show(s.title)) }) { light(Spot(s.title, "${s.episodes.size} episodes")) } }
+            }
+            if (d.movies.isNotEmpty()) shelf("Movies") {
+                items(d.movies, key = { it.path }) { m -> TvVideo(m.path, m.name.title, 0f) { light(Spot(m.name.title, listOfNotNull(m.name.year?.toString(), longTime(m.duration), qualityText(m.height)).joinToString(" · "))) } }
             }
             if (d.videos.isNotEmpty()) shelf("New videos") {
                 items(d.videos.take(30), key = { it.path }) { v ->
@@ -148,18 +166,18 @@ private fun TvStart(refresh: Int, spot: Spot, light: (Spot) -> Unit, go: (Place)
 }
 
 private fun LazyListScope.shelf(name: String, content: LazyListScope.() -> Unit) = item {
-    Text(name, Modifier.padding(48.dp, 14.dp, 48.dp, 0.dp), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-    LazyRow(contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
+    Text(name, Modifier.arrive().padding(48.dp, 14.dp, 48.dp, 0.dp), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    LazyRow(Modifier.arrive(1), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
 }
 
 @Composable
-private fun TvVideo(path: String, title: String, seen: Float, modifier: Modifier = Modifier, width: Modifier = Modifier.width(196.dp), focused: () -> Unit) {
+private fun TvVideo(path: String, title: String, seen: Float, modifier: Modifier = Modifier, width: Modifier = Modifier.width(196.dp), open: (() -> Unit)? = null, focused: () -> Unit) {
     val ctx = LocalContext.current
-    Focusable({ PlayerActivity.open(ctx, path) }, modifier.then(width).onFocusChanged { if (it.hasFocus) focused() }, grow = 1.07f) { on ->
+    Focusable({ if (open != null) open() else PlayerActivity.open(ctx, path) }, modifier.then(width).onFocusChanged { if (it.hasFocus) focused() }, grow = 1.07f) { on ->
         Column(Modifier.padding(3.dp)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(15.dp))) {
                 Thumb(path, Modifier.fillMaxSize())
-                if (seen > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(seen).height(4.dp).background(Glow))
+                if (seen > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(filled(seen)).height(4.dp).background(Glow))
             }
             Text(title, Modifier.padding(9.dp, 7.dp), color = if (on) Ink else Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -171,6 +189,24 @@ private fun TvPlace(name: String, icon: Int, modifier: Modifier, focused: () -> 
     Row(Modifier.padding(16.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(icon), null, Modifier.size(22.dp), tint = if (on) Ink else AccentText)
         Text(name, Modifier.padding(start = 12.dp), color = if (on) Ink else Paper, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun TvShow(title: String, refresh: Int) {
+    val s = rememberHomeData(refresh)?.series?.firstOrNull { it.title == title } ?: return
+    val first = remember { FocusRequester() }
+    val next = remember(s, refresh) { s.next }
+    LaunchedEffect(Unit) { first.requestFocusSafely() }
+    Column(Modifier.fillMaxSize()) {
+        Text(s.title, Modifier.padding(48.dp, 30.dp, 48.dp, 0.dp), color = Paper, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", longTime(s.episodes.sumOf { it.duration })).joinToString(" · "), Modifier.padding(48.dp, 4.dp), color = Quiet, fontSize = 15.sp)
+        LazyVerticalGrid(GridCells.Fixed(4), contentPadding = PaddingValues(48.dp, 14.dp, 48.dp, 30.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            items(s.episodes, key = { it.path }) { v ->
+                val r = remember(refresh) { Resume.get(v.path) }
+                TvVideo(v.path, listOfNotNull(episodeText(v.name), longTime(v.duration), if (Seen.finished(v.path)) "Watched" else null).joinToString(" · "), r?.let { it.pos.toFloat() / it.dur } ?: 0f, if (v == next) Modifier.focusRequester(first) else Modifier, Modifier.fillMaxWidth()) {}
+            }
+        }
     }
 }
 
@@ -202,6 +238,8 @@ private fun TvOptions() {
     LaunchedEffect(Unit) { focus.requestFocusSafely() }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    var link by remember { mutableStateOf(false) }
+    if (link) LinkDialog { link = false }
     fun onOff(v: Boolean) = if (v) "On" else "Off"
     Column(Modifier.fillMaxHeight().width(520.dp).padding(48.dp, 30.dp, 0.dp, 20.dp), Arrangement.spacedBy(4.dp)) {
         Text("Settings", Modifier.padding(bottom = 10.dp), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
@@ -212,6 +250,7 @@ private fun TvOptions() {
         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
         OptionRow("Match the screen to the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
         OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
+        OptionRow("Open a video link", null, false) { link = true }
         OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }, false) {
             scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }
         }

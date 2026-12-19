@@ -1,17 +1,17 @@
 package com.pulseplayer.app
 
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -19,14 +19,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,15 +42,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,6 +63,10 @@ import java.io.File
 class HomeData(val recent: List<ResumeEntry>, val volumes: List<Volume>, val videos: List<VideoItem>) {
     /** Folder path to its videos, in the order of the newest video. */
     val folders = videos.groupBy { it.path.substringBeforeLast('/') }.toList()
+    val series = Library.series(videos)
+    private val inSeries = series.flatMap { s -> s.episodes.map { it.path } }.toSet()
+    val movies = videos.filter { it.duration > 50 * 60_000 && it.path !in inSeries }
+    val byPath = videos.associateBy { it.path }
 }
 
 @Composable
@@ -63,31 +77,36 @@ fun rememberHomeData(refresh: Int): HomeData? {
 
 private enum class Tab(val label: String, val icon: Int) { WATCH("Watch", R.drawable.ic_play_circle), FOLDERS("Folders", R.drawable.ic_folder), SETTINGS("Settings", R.drawable.ic_tune) }
 
+private data class PageSpot(val tab: Tab, val open: Any?, val style: Boolean, val steps: Int, val ready: Boolean) { val depth get() = tab.ordinal * 100 + steps + if (style) 1 else 0 }
+
 @Composable
 fun PhoneHome(refresh: Int) {
     val data = rememberHomeData(refresh)
     var tab by remember { mutableStateOf(Tab.WATCH) }
-    val path = remember { mutableStateListOf<File>() } // open folders
+    val path = remember { mutableStateListOf<Any>() } // open folders (File) and shows (title)
     var style by remember { mutableStateOf(false) }
     BackHandler(tab != Tab.WATCH || path.isNotEmpty()) {
-        when { tab == Tab.SETTINGS && style -> style = false; tab == Tab.FOLDERS && path.isNotEmpty() -> path.removeAt(path.lastIndex); else -> tab = Tab.WATCH }
+        when { tab == Tab.SETTINGS && style -> style = false; tab != Tab.SETTINGS && path.isNotEmpty() -> path.removeAt(path.lastIndex); else -> tab = Tab.WATCH }
     }
     LaunchedEffect(refresh) { Update.check(force = false) }
+    val places = rememberSaveableStateHolder() // each page keeps its scroll position
     val page = rememberGraphicsLayer()
     val ink = Ink
     val frost = remember(page, ink) { PageFrost(page, ink) }
     CompositionLocalProvider(LocalFrost provides frost) {
         Box(Modifier.fillMaxSize().background(Ink)) {
             Box(Modifier.fillMaxSize().behindGlass(page).background(Ink)) {
-                AnimatedContent(Triple(tab, path.lastOrNull(), style), transitionSpec = { fadeIn(tween(160, 60)) togetherWith fadeOut(tween(60)) }, label = "page") { (t, folder, s) ->
-                    when {
-                        data == null -> Box(Modifier.fillMaxSize())
-                        t == Tab.WATCH -> Watch(data)
-                        t == Tab.FOLDERS && folder != null -> PhoneFolder(folder, refresh, { path.removeAt(path.lastIndex) }) { path.add(it) }
+                AnimatedContent(PageSpot(tab, path.lastOrNull(), style, path.size, data != null), transitionSpec = Motion.pages { targetState.depth >= initialState.depth }, label = "page") { at ->
+                    val t = at.tab; val folder = at.open; val s = at.style
+                    places.SaveableStateProvider("$at") { when {
+                        data == null || !at.ready -> Box(Modifier.fillMaxSize())
+                        t != Tab.SETTINGS && folder is File -> PhoneFolder(folder, data, refresh, { path.removeAt(path.lastIndex) }) { path.add(it) }
+                        t != Tab.SETTINGS && folder is String -> ShowPage(data.series.firstOrNull { it.title == folder }, refresh) { path.removeAt(path.lastIndex) }
+                        t == Tab.WATCH -> Watch(data, refresh) { path.add(it.title) }
                         t == Tab.FOLDERS -> Folders(data) { path.add(it) }
                         s -> StylePage { style = false }
                         else -> PhoneSettings { style = true }
-                    }
+                    } }
                 }
             }
             // Keeps the clock readable while the list scrolls under it
@@ -96,7 +115,7 @@ fun PhoneHome(refresh: Int) {
             Row(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp, 0.dp, 16.dp, 12.dp).widthIn(max = 420.dp).fillMaxWidth().height(64.dp)
                     .pane(CircleShape).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically
-            ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { if (t == tab) { path.clear(); style = false }; tab = t } } }
+            ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { path.clear(); style = false; tab = t } } }
         }
     }
 }
@@ -105,19 +124,21 @@ fun PhoneHome(refresh: Int) {
 private fun NavItem(t: Tab, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 0.92f else 1f, label = "press")
-    val spread by animateFloatAsState(if (on) 1f else 0.35f, if (on) spring(0.6f, 800f) else snap(), label = "pill")
-    val shade by animateFloatAsState(if (on) 1f else 0f, tween(200), label = "shade")
+    val press by animateFloatAsState(if (pressed) 0.9f else 1f, Motion.quick(), label = "press")
+    val spread by animateFloatAsState(if (on) 1f else 0.35f, if (on) Motion.quick() else snap(), label = "pill")
+    val shade by animateFloatAsState(if (on) 1f else 0f, Motion.fade(), label = "shade")
+    val bounce by animateFloatAsState(if (on) 1.08f else 1f, Motion.quick(), label = "icon")
     val c = palette
+    val ink by animateColorAsState(if (on) c.onContainer else c.quiet, Motion.fade(), label = "ink")
     Column(
         modifier.fillMaxHeight().graphicsLayer { scaleX = press; scaleY = press }.selectable(on, source, null, role = Role.Tab, onClick = onClick),
         Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
     ) {
         Box(Modifier.size(56.dp, 32.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.fillMaxSize().graphicsLayer { scaleX = spread; alpha = shade }.background(c.container, CircleShape))
-            Icon(painterResource(t.icon), null, Modifier.size(24.dp), tint = if (on) c.onContainer else c.quiet)
+            Icon(painterResource(t.icon), null, Modifier.size(24.dp).graphicsLayer { scaleX = bounce; scaleY = bounce }, tint = ink)
         }
-        Text(t.label, color = if (on) c.onContainer else c.quiet, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
+        Text(t.label, color = ink, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
@@ -127,80 +148,289 @@ private fun Page(content: LazyListScope.() -> Unit) = LazyColumn(
 )
 
 @Composable private fun Title(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier, color = Paper, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-@Composable private fun Section(text: String) = Text(text, Modifier.padding(20.dp, 24.dp, 20.dp, 8.dp), color = Paper, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Text(text, modifier, color = Paper, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+@Composable private fun Section(text: String) = Text(text, Modifier.padding(20.dp, 24.dp, 20.dp, 8.dp), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+
+// ---------------------------------------------------------------- touch feedback and opening
+
+/** The player grows out of the picture that was tapped. */
+@Composable
+private fun rememberOpener(path: String): Pair<Modifier, () -> Unit> {
+    val ctx = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    val rect = remember { android.graphics.Rect() }
+    val spot = Modifier.onGloballyPositioned { c -> val b = c.boundsInRoot(); rect.set(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()) }
+    return spot to { PlayerActivity.open(ctx, path, view, rect) }
+}
+
+@Composable
+private fun Progress(path: String, refresh: Int, modifier: Modifier) {
+    val r = remember(path, refresh) { Resume.get(path) } ?: return
+    Box(modifier.fillMaxWidth().padding(8.dp).height(4.dp).clip(CircleShape).background(Color(0x80000000))) { Box(Modifier.fillMaxWidth(filled(r.pos.toFloat() / r.dur.coerceAtLeast(1))).fillMaxHeight().background(Glow)) }
+}
+
+@Composable private fun Tag(text: String, modifier: Modifier = Modifier, strong: Boolean = false) =
+    Text(text, modifier.clip(CircleShape).background(if (strong) Glow else Color(0xB3000000)).padding(8.dp, 2.dp), color = if (strong) OnGlow else Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
 
 // ---------------------------------------------------------------- watch
 
 @Composable
-private fun Watch(d: HomeData) {
+private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
     var words by remember { mutableStateOf("") }
-    val found = remember(d, words) { if (words.isBlank()) d.videos else d.videos.filter { it.title.contains(words.trim(), true) || it.folder.contains(words.trim(), true) } }
-    Box(Modifier.fillMaxSize()) {
-        Page {
-            item {
-                Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 12.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (searching) {
-                        val focus = remember { FocusRequester() }
-                        LaunchedEffect(Unit) { focus.requestFocusSafely() }
-                        BasicTextField(
-                            words, { words = it }, Modifier.weight(1f).focusRequester(focus).clip(CircleShape).background(Raised).padding(18.dp, 13.dp), singleLine = true,
-                            textStyle = TextStyle(color = Paper, fontSize = 16.sp), cursorBrush = SolidColor(AccentText),
-                            decorationBox = { inner -> if (words.isEmpty()) Text("Search your videos", color = Quiet, fontSize = 16.sp); inner() }
-                        )
-                    } else Title("Watch", Modifier.weight(1f))
-                    Box(Modifier.size(48.dp).clip(CircleShape).clickable { searching = !searching; words = "" }, contentAlignment = Alignment.Center) {
-                        Icon(painterResource(if (searching) R.drawable.ic_close else R.drawable.ic_search), if (searching) "Close search" else "Search", Modifier.size(24.dp), tint = Paper)
+    var menu by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf(false) }
+    var sorting by remember { mutableStateOf(false) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) PlayerActivity.open(ctx, uri.toString()) }
+    val found = remember(d, words, Prefs.sortBy, Prefs.sortDown) {
+        Library.sort(if (words.isBlank()) d.videos else d.videos.filter { it.title.contains(words.trim(), true) || it.folder.contains(words.trim(), true) })
+    }
+    if (link) LinkDialog { link = false }
+    if (sorting) SortDialog { sorting = false }
+    val quiet = words.isBlank() && !searching
+    Page {
+        item {
+            Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 8.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                val swapIn = Motion.popIn(0.85f); val swapOut = Motion.popOut(0.9f)
+                AnimatedContent(searching, Modifier.weight(1f), { swapIn togetherWith swapOut }, label = "search") { on -> if (on) {
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+                    Field(words, "Search your videos", Modifier.fillMaxWidth().focusRequester(focus)) { words = it }
+                } else Title("Watch", Modifier.fillMaxWidth()) }
+                RoundIcon(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "Close search" else "Search") { searching = !searching; words = "" }
+                Box {
+                    RoundIcon(R.drawable.ic_more_vert, "More") { menu = true }
+                    DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp), containerColor = RaisedMore) {
+                        MenuLine("Open link", R.drawable.ic_link) { menu = false; link = true }
+                        MenuLine("Open a file", R.drawable.ic_folder_open) { menu = false; runCatching { pick.launch(arrayOf("video/*")) } }
+                        MenuLine("Sort and view", R.drawable.ic_sort) { menu = false; sorting = true }
                     }
                 }
             }
-            if (!searching) Update.available?.let { u ->
-                item {
-                    Row(Modifier.padding(20.dp, 0.dp, 20.dp, 16.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Glow).clickable { scope.launch { Update.install(ctx) } }.padding(18.dp, 14.dp)) {
-                        Column { Text("Update to version ${u.name}", color = OnGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold); Text(Update.status.ifEmpty { u.notes }, color = OnGlow, fontSize = 13.sp) }
-                    }
+        }
+        if (quiet) Update.available?.let { u ->
+            item(key = "update") {
+                Column(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 0.dp, 20.dp, 16.dp).arrive().fillMaxWidth().press(RoundedCornerShape(24.dp)) { scope.launch { Update.install(ctx) } }.background(Glow).padding(18.dp, 14.dp)) {
+                    Text("Update to version ${u.name}", color = OnGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(Update.status.ifEmpty { u.notes }, color = OnGlow, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (Update.progress > 0f) UpdateWave()
                 }
             }
-            if (!searching && d.recent.isNotEmpty()) item {
-                val state = rememberLazyListState()
-                LazyRow(state = state, flingBehavior = rememberSnapFlingBehavior(state), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(d.recent.take(10), key = { it.path }) { r -> ContinueCard(r, Modifier.fillParentMaxWidth(if (d.recent.size == 1) 0.89f else 0.8f)) { PlayerActivity.open(ctx, r.path) } }
+        }
+        if (quiet && d.recent.isNotEmpty()) item { Box(Modifier.arrive()) { Continue(d.recent.take(8)) } }
+        if (quiet && d.series.isNotEmpty()) {
+            item { Section("Series") }
+            item { Shelf { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> Poster(Modifier.arrive(i + 1), s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, "${s.episodes.size} episodes") { show(s) } } } }
+        }
+        if (quiet && d.movies.isNotEmpty()) {
+            item { Section("Movies") }
+            item { Shelf { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.arrive(i + 2)) } } }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(20.dp, 22.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (words.isNotBlank()) "${found.size} found" else "All videos", Modifier.weight(1f), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                RoundIcon(if (Prefs.grid) R.drawable.ic_view_list else R.drawable.ic_grid_view, if (Prefs.grid) "Show as list" else "Show as grid") { Prefs.grid = !Prefs.grid }
+                RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }
+            }
+        }
+        if (found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
+        videos(found, refresh)
+    }
+}
+
+/** The app's list of videos, as rows or two in a line. */
+private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, folder: Boolean = true) {
+    if (Prefs.grid) items(list.chunked(2), key = { it.first().path }) { pair ->
+        Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 8.dp), Arrangement.spacedBy(14.dp)) {
+            pair.forEach { v -> Tile(v, refresh, Modifier.weight(1f)) }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    } else items(list, key = { it.path }) { v -> Box(Modifier.animateItem(placementSpec = Motion.normal())) { VideoRow(v, refresh, folder) } }
+}
+
+@Composable
+private fun Continue(recent: List<ResumeEntry>) {
+    val state = rememberPagerState { recent.size }
+    HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp) { i ->
+        val r = recent[i]
+        val (spot, open) = rememberOpener(r.path)
+        val name = remember(r.title) { VideoName.parse(r.title) }
+        val away = kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
+        Column(Modifier.graphicsLayer { scaleY = 1f - away * 0.06f; alpha = 1f - away * 0.45f }.press(RoundedCornerShape(30.dp), onClick = open)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).then(spot).clip(RoundedCornerShape(30.dp))) {
+                Thumb(r.path, Modifier.fillMaxSize())
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).height(5.dp).clip(CircleShape).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(filled(r.pos.toFloat() / r.dur.coerceAtLeast(1))).fillMaxHeight().background(Glow)) }
+            }
+            Row(Modifier.padding(4.dp, 14.dp, 0.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(name.title, color = Paper, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(episodeText(name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), Modifier.padding(top = 2.dp), color = Quiet, fontSize = 14.sp)
+                }
+                Row(Modifier.clip(CircleShape).background(Glow).padding(14.dp, 10.dp, 18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(22.dp), tint = OnGlow)
+                    Text("Resume", Modifier.padding(start = 4.dp), color = OnGlow, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            item { Section(if (words.isNotBlank()) "${found.size} found" else "All videos") }
-            if (found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
-            items(found, key = { it.path }) { v -> VideoRow(v.path, v.title, listOfNotNull(qualityText(v.height), sizeText(v.size), v.folder).joinToString(" · "), v.duration) }
         }
     }
 }
 
+@Composable private fun Shelf(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
+
 @Composable
-private fun ContinueCard(r: ResumeEntry, modifier: Modifier, onClick: () -> Unit) = Column(modifier.clip(RoundedCornerShape(26.dp)).clickable(onClick = onClick)) {
-    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(26.dp))) {
-        Thumb(r.path, Modifier.fillMaxSize())
-        Box(Modifier.align(Alignment.Center).size(52.dp).clip(CircleShape).background(Glow), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_play_arrow), "Resume", Modifier.size(28.dp), tint = OnGlow) }
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(5.dp).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(r.pos.toFloat() / r.dur.coerceAtLeast(1)).fillMaxHeight().background(Glow)) }
+private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onClick: () -> Unit) = Column(modifier.width(132.dp).press(RoundedCornerShape(22.dp), onClick = onClick)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(0.72f).then(spot).clip(RoundedCornerShape(22.dp))) {
+        Thumb(picture, Modifier.fillMaxSize())
+        if (tag != null) Tag(tag, Modifier.padding(9.dp), strong = true)
     }
-    Text(niceName(r.title), Modifier.padding(6.dp, 10.dp, 6.dp, 0.dp), color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text("${formatTime(r.dur - r.pos)} left", Modifier.padding(6.dp, 1.dp, 6.dp, 6.dp), color = Quiet, fontSize = 13.sp)
+    Text(title, Modifier.padding(2.dp, 9.dp, 2.dp, 0.dp), color = Paper, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(detail, Modifier.padding(2.dp, 2.dp, 2.dp, 4.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
 }
 
 @Composable
-private fun VideoRow(path: String, title: String, detail: String, duration: Long) {
-    val ctx = LocalContext.current
-    Row(Modifier.fillMaxWidth().clickable { PlayerActivity.open(ctx, path) }.padding(20.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(128.dp, 76.dp).clip(RoundedCornerShape(16.dp))) {
-            Thumb(path, Modifier.fillMaxSize())
-            if (duration > 0) Text(formatTime(duration), Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(7.dp)).background(Color(0xB3000000)).padding(6.dp, 2.dp), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+private fun PosterVideo(v: VideoItem, modifier: Modifier) {
+    val (spot, open) = rememberOpener(v.path)
+    Poster(modifier, v.path, v.name.title, if (v.isNew) "New" else null, listOfNotNull(v.name.year?.toString(), longTime(v.duration)).joinToString(" · "), spot, open)
+}
+
+@Composable
+private fun VideoRow(v: VideoItem, refresh: Int, folder: Boolean = true) {
+    val (spot, open) = rememberOpener(v.path)
+    Row(Modifier.fillMaxWidth().press(onClick = open).padding(20.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(136.dp, 80.dp).then(spot).clip(RoundedCornerShape(18.dp))) {
+            Thumb(v.path, Modifier.fillMaxSize())
+            if (v.duration > 0 && Resume.get(v.path) == null) Tag(formatTime(v.duration), Modifier.align(Alignment.BottomEnd).padding(7.dp))
+            Progress(v.path, refresh, Modifier.align(Alignment.BottomCenter))
         }
         Column(Modifier.padding(start = 14.dp)) {
-            Text(title, color = Paper, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(detail, Modifier.padding(top = 3.dp), color = Quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(v.title, color = Paper, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (v.isNew) Text("New  ", color = AccentText, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(qualityText(v.height), if (v.size > 0) sizeText(v.size) else null, if (folder) v.folder else null).joinToString("  ·  "), color = Quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
+}
+
+@Composable
+private fun Tile(v: VideoItem, refresh: Int, modifier: Modifier) {
+    val (spot, open) = rememberOpener(v.path)
+    Column(modifier.press(RoundedCornerShape(20.dp), onClick = open)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).then(spot).clip(RoundedCornerShape(20.dp))) {
+            Thumb(v.path, Modifier.fillMaxSize())
+            if (v.isNew) Tag("New", Modifier.padding(8.dp), strong = true)
+            if (v.duration > 0 && Resume.get(v.path) == null) Tag(formatTime(v.duration), Modifier.align(Alignment.BottomEnd).padding(7.dp))
+            Progress(v.path, refresh, Modifier.align(Alignment.BottomCenter))
+        }
+        Text(v.title, Modifier.padding(2.dp, 8.dp, 2.dp, 4.dp), color = Paper, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+// ---------------------------------------------------------------- one show
+
+@Composable
+private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
+    if (s == null) { LaunchedEffect(Unit) { back() }; return }
+    val next = remember(s, refresh) { s.next }
+    val (spot, open) = rememberOpener(next.path)
+    Page {
+        item {
+            Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().aspectRatio(16f / 11).then(spot).clip(RoundedCornerShape(34.dp))) {
+                Thumb(next.path, Modifier.fillMaxSize())
+                Box(Modifier.padding(12.dp).size(44.dp).press(CircleShape, "Back", 0.9f, onClick = back).background(Color(0x99000000)), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_arrow_back), "Back", Modifier.size(22.dp), tint = Color.White) }
+            }
+        }
+        item {
+            Column(Modifier.padding(20.dp, 18.dp, 20.dp, 10.dp)) {
+                Text(s.title, color = Paper, fontSize = 32.sp, lineHeight = 35.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
+                Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", longTime(s.episodes.sumOf { it.duration }), sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 5.dp), color = Quiet, fontSize = 14.sp)
+                Row(Modifier.padding(top = 16.dp).fillMaxWidth().press(CircleShape, onClick = open).background(Glow).padding(vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(24.dp), tint = OnGlow)
+                    Text((if (Resume.get(next.path) != null) "Resume " else "Play ") + (episodeText(next.name) ?: ""), Modifier.padding(start = 6.dp), color = OnGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        itemsIndexed(s.episodes, key = { _, v -> v.path }) { i, v -> Box(Modifier.arrive(i + 2)) { EpisodeRow(v, refresh, v.path == next.path) } }
+    }
+}
+
+@Composable
+private fun EpisodeRow(v: VideoItem, refresh: Int, current: Boolean) {
+    val (spot, open) = rememberOpener(v.path)
+    val done = remember(refresh) { Seen.finished(v.path) }
+    Row(Modifier.fillMaxWidth().press(onClick = open).padding(20.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(128.dp, 74.dp).then(spot).clip(RoundedCornerShape(17.dp))) { Thumb(v.path, Modifier.fillMaxSize()); Progress(v.path, refresh, Modifier.align(Alignment.BottomCenter)) }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("Episode ${v.name.episode}", color = if (current) AccentText else Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(listOfNotNull(v.name.season?.let { "Season $it" }, longTime(v.duration)).joinToString("  ·  "), color = Quiet, fontSize = 13.sp)
+        }
+        if (done) Icon(painterResource(R.drawable.ic_check), "Watched", Modifier.pop().size(22.dp), tint = AccentText)
+    }
+}
+
+// ---------------------------------------------------------------- small pieces and dialogs
+
+@Composable private fun RoundIcon(icon: Int, name: String, onClick: () -> Unit) =
+    Box(Modifier.size(46.dp).press(CircleShape, name, 0.86f, onClick = onClick), contentAlignment = Alignment.Center) { SwapIcon(icon, name, 24.dp, Paper) }
+@Composable private fun MenuLine(text: String, icon: Int, onClick: () -> Unit) =
+    DropdownMenuItem({ Text(text, color = Paper, fontSize = 16.sp) }, onClick, leadingIcon = { Icon(painterResource(icon), null, Modifier.size(22.dp), tint = AccentText) }, contentPadding = PaddingValues(18.dp, 4.dp, 26.dp, 4.dp))
+
+@Composable
+private fun Field(value: String, hint: String, modifier: Modifier, go: () -> Unit = {}, back: Color = Raised, change: (String) -> Unit) = BasicTextField(
+    value, change, modifier.clip(CircleShape).background(back).padding(18.dp, 13.dp), singleLine = true, textStyle = TextStyle(color = Paper, fontSize = 16.sp), cursorBrush = SolidColor(AccentText),
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { go() }),
+    decorationBox = { inner -> if (value.isEmpty()) Text(hint, color = Quiet, fontSize = 16.sp); inner() }
+)
+
+@Composable
+private fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Dialog(close) {
+    Column(Modifier.pop(from = 0.8f).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Raised).animateContentSize(Motion.normal()).padding(22.dp)) {
+        Text(title, Modifier.padding(bottom = 14.dp), color = Paper, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+/** Plays a video from the internet. Also used on TVs, so every part can take the focus. */
+@Composable
+fun LinkDialog(close: () -> Unit) {
+    val ctx = LocalContext.current
+    val clip = remember { ctx.getSystemService(android.content.ClipboardManager::class.java) }
+    var text by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    fun play() {
+        val t = text.trim().let { if (it.isNotEmpty() && "://" !in it) "https://$it" else it }
+        val u = android.net.Uri.parse(t)
+        if (u.scheme?.lowercase() in setOf("http", "https", "rtsp", "rtmp") && !u.host.isNullOrEmpty()) { close(); PlayerActivity.open(ctx, t) } else wrong = true
+    }
+    Sheet("Open link", close) {
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocusSafely() }
+        Field(text, "Address of a video", Modifier.fillMaxWidth().focusRequester(focus), { play() }, RaisedMore) { text = it; wrong = false }
+        Text(if (wrong) "That is not a web address." else "Direct links to a video file or stream (MP4, MKV, M3U8).", Modifier.padding(6.dp, 10.dp, 6.dp, 14.dp), color = if (wrong) AccentText else Quiet, fontSize = 13.sp)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp, Alignment.End)) {
+            Chip("Paste", false) { clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.let { text = it.toString().trim(); wrong = false } }
+            Chip("Play", true) { play() }
+        }
+    }
+}
+
+/** The official Expressive wave, with the real progress of the download. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun UpdateWave() {
+    val p by animateFloatAsState(Update.progress, Motion.slow(), label = "download")
+    androidx.compose.material3.LinearWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 10.dp), color = OnGlow, trackColor = OnGlow.copy(alpha = 0.2f))
+}
+
+@Composable
+private fun SortDialog(close: () -> Unit) = Sheet("Sort and view", close) {
+    val ways = listOf("Name" to ("A to Z" to "Z to A"), "Date" to ("Oldest" to "Newest"), "Size" to ("Smallest" to "Largest"), "Length" to ("Shortest" to "Longest"))
+    androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { ways.forEachIndexed { i, w -> Chip(w.first, Prefs.sortBy == i) { Prefs.sortBy = i; Prefs.sortDown = i != 0 } } }
+    ChipRow { Chip(ways[Prefs.sortBy].second.second, Prefs.sortDown) { Prefs.sortDown = true }; Chip(ways[Prefs.sortBy].second.first, !Prefs.sortDown) { Prefs.sortDown = false } }
+    ChipRow { Chip("List", !Prefs.grid) { Prefs.grid = false }; Chip("Grid", Prefs.grid) { Prefs.grid = true } }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { close() } }
 }
 
 // ---------------------------------------------------------------- folders
@@ -208,16 +438,18 @@ private fun VideoRow(path: String, title: String, detail: String, duration: Long
 @Composable
 private fun Folders(d: HomeData, open: (File) -> Unit) = Page {
     item { Title("Folders", Modifier.padding(20.dp, 8.dp, 20.dp, 10.dp)) }
-    items(d.folders, key = { it.first }) { (dir, videos) ->
-        Row(Modifier.fillMaxWidth().clickable { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(92.dp, 66.dp)) { // a small stack of the newest pictures
-                if (videos.size > 1) Thumb(videos[1].path, Modifier.align(Alignment.TopCenter).size(76.dp, 50.dp).clip(RoundedCornerShape(12.dp)))
-                Thumb(videos[0].path, Modifier.align(Alignment.BottomCenter).size(92.dp, 56.dp).clip(RoundedCornerShape(14.dp)))
+    itemsIndexed(d.folders, key = { _, f -> f.first }) { i, (dir, videos) ->
+        Row(Modifier.arrive(i).fillMaxWidth().press { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(96.dp, 70.dp)) { // a small stack of the newest pictures
+                if (videos.size > 1) Thumb(videos[1].path, Modifier.align(Alignment.TopCenter).size(80.dp, 52.dp).clip(RoundedCornerShape(14.dp)))
+                Thumb(videos[0].path, Modifier.align(Alignment.BottomCenter).size(96.dp, 60.dp).clip(RoundedCornerShape(16.dp)))
             }
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(folderName(dir), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (videos.size == 1) "1 video" else "${videos.size} videos", color = Quiet, fontSize = 13.sp)
+            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                Text(niceFolder(dir), color = Paper, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(listOf(if (videos.size == 1) "1 video" else "${videos.size} videos", sizeText(videos.sumOf { it.size }), longTime(videos.sumOf { it.duration })).joinToString("  ·  "), Modifier.padding(top = 2.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
             }
+            val fresh = videos.count { it.isNew }
+            if (fresh > 0) Tag("$fresh new", strong = true)
         }
     }
     item { Section("Browse storage") }
@@ -225,28 +457,32 @@ private fun Folders(d: HomeData, open: (File) -> Unit) = Page {
 }
 
 @Composable
-private fun FileRow(name: String, icon: Int, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun FileRow(name: String, icon: Int, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().press(onClick = onClick).padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
     Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(RaisedMore), contentAlignment = Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(22.dp), tint = AccentText) }
     Text(name, Modifier.padding(start = 16.dp), color = Paper, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
-private fun PhoneFolder(dir: File, refresh: Int, back: () -> Unit, open: (File) -> Unit) {
+private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, open: (File) -> Unit) {
     val entries by produceState<List<Entry>?>(null, dir, refresh) { value = withContext(Dispatchers.IO) { Library.list(dir) } }
+    var sorting by remember { mutableStateOf(false) }
+    if (sorting) SortDialog { sorting = false }
+    val all = entries
+    val videos = remember(all, Prefs.sortBy, Prefs.sortDown) {
+        Library.sort(all.orEmpty().filter { !it.isDir }.map { e -> d.byPath[e.file.path] ?: VideoItem(e.file.path, niceName(e.file.nameWithoutExtension), 0, e.file.length(), 0, e.file.lastModified() / 1000) })
+    }
     Page {
-        item { BackTitle(folderName(dir.path), back) }
-        val list = entries ?: return@Page
-        if (list.isEmpty()) item { Text("No videos in this folder.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
-        items(list, key = { it.file.path }) { e ->
-            if (e.isDir) FileRow(e.file.name, R.drawable.ic_folder) { open(e.file) }
-            else VideoRow(e.file.path, niceName(e.file.nameWithoutExtension), e.file.extension.uppercase(), 0)
-        }
+        item { Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { BackTitle(niceFolder(dir.path), back) }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }; Spacer(Modifier.width(8.dp)) } }
+        if (all == null) return@Page
+        if (all.isEmpty()) item { Text("No videos in this folder.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
+        items(all.filter { it.isDir }, key = { it.file.path }) { e -> FileRow(e.file.name, R.drawable.ic_folder) { open(e.file) } }
+        videos(videos, refresh, folder = false)
     }
 }
 
 @Composable
 private fun BackTitle(text: String, back: () -> Unit) = Row(Modifier.padding(8.dp, 8.dp, 20.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.size(48.dp).clip(CircleShape).clickable(onClick = back), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_arrow_back), "Back", Modifier.size(24.dp), tint = Paper) }
+    Box(Modifier.size(48.dp).press(CircleShape, "Back", 0.86f, onClick = back), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_arrow_back), "Back", Modifier.size(24.dp), tint = Paper) }
     Title(text)
 }
 
@@ -283,23 +519,23 @@ private fun PhoneSettings(openStyle: () -> Unit) {
 }
 
 @Composable
-private fun Group(name: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.padding(16.dp, 10.dp)) {
+private fun Group(name: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.arrive(1).padding(16.dp, 10.dp)) {
     Text(name, Modifier.padding(6.dp, 6.dp, 6.dp, 8.dp), color = AccentText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Raised), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Raised).animateContentSize(Motion.normal()), content = content)
 }
 
 @Composable
-private fun SwitchLine(name: String, help: String, on: Boolean, change: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().clickable { change(!on) }.padding(18.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun SwitchLine(name: String, help: String, on: Boolean, change: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f) { change(!on) }.padding(18.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(name, color = Paper, fontSize = 16.sp); Text(help, color = Quiet, fontSize = 13.sp) }
-    androidx.compose.material3.Switch(on, change)
+    androidx.compose.material3.Switch(on, change, thumbContent = { SwapIcon(if (on) R.drawable.ic_check else R.drawable.ic_close, null, 16.dp, if (on) AccentText else Raised) })
 }
 @Composable
-private fun LinkLine(name: String, help: String, onClick: () -> Unit) = Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(18.dp, 13.dp)) {
+private fun LinkLine(name: String, help: String, onClick: () -> Unit) = Column(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f, onClick = onClick).padding(18.dp, 13.dp)) {
     Text(name, color = Paper, fontSize = 16.sp); Text(help, color = Quiet, fontSize = 13.sp)
 }
 @Composable
 private fun ChipsLine(name: String, help: String? = null, chips: @Composable RowScope.() -> Unit) = Column(Modifier.fillMaxWidth().padding(18.dp, 13.dp)) {
-    Text(name, color = Paper, fontSize = 16.sp); ChipRow(chips); if (help != null) Text(help, color = Quiet, fontSize = 13.sp)
+    Text(name, Modifier.padding(bottom = 8.dp), color = Paper, fontSize = 16.sp); FlowRow(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { chips() }; if (help != null) Text(help, color = Quiet, fontSize = 13.sp)
 }
 
 @Composable

@@ -18,6 +18,7 @@ class App : Application() {
         Prefs.sp = getSharedPreferences("settings", MODE_PRIVATE)
         Resume.sp = getSharedPreferences("resume", MODE_PRIVATE)
         ZoomStore.sp = getSharedPreferences("zoom", MODE_PRIVATE)
+        Seen.sp = getSharedPreferences("seen", MODE_PRIVATE)
         Fonts.dir = File(filesDir, "fonts")
     }
 }
@@ -59,11 +60,31 @@ object Prefs {
     var matchRefresh by Pref("matchRefresh", false)
     var engine by Pref("engine", 0)              // 0 automatic, 1 power saving (ExoPlayer only), 2 plays everything (mpv only)
     // Look
+    var sortBy by Pref("sortBy", 1)              // 0 name, 1 date, 2 size, 3 length
+    var sortDown by Pref("sortDown", true)
+    var grid by Pref("grid", false)
+    var showLeft by Pref("showLeft", true)       // time left instead of the length
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
 }
 
 data class ResumeEntry(val path: String, val pos: Long, val dur: Long, val time: Long, val title: String)
+
+/** Which videos were opened or watched to the end. */
+object Seen {
+    lateinit var sp: SharedPreferences
+    fun opened(path: String) = sp.contains(path)
+    fun finished(path: String) = sp.getBoolean(path, false)
+    fun open(path: String) { if (!sp.contains(path)) sp.edit().putBoolean(path, false).apply() }
+    fun finish(path: String) = sp.edit().putBoolean(path, true).apply()
+}
+
+/** Episodes of one show, found by their file names. */
+class Series(val title: String, val episodes: List<VideoItem>) {
+    /** Where to go on: the episode in progress, else the first one not finished. */
+    val next: VideoItem get() = episodes.filter { Resume.get(it.path) != null }.maxByOrNull { Resume.get(it.path)!!.time } ?: episodes.firstOrNull { !Seen.finished(it.path) } ?: episodes.first()
+    val seasons get() = episodes.mapNotNull { it.name.season }.distinct().size
+}
 
 object Resume {
     lateinit var sp: SharedPreferences
@@ -79,7 +100,7 @@ object Resume {
     fun save(path: String, title: String, pos: Long, dur: Long) {
         if (dur <= 0) return
         if (pos < 5_000) return // a film that is just opening must not lose its bookmark
-        if (pos > dur * 97 / 100) sp.edit().remove(path).apply() // only the end credits are left
+        if (pos > dur * 95 / 100) { sp.edit().remove(path).apply(); Seen.finish(path) } // only the end credits are left
         else sp.edit().putString(path, "$pos|$dur|${System.currentTimeMillis()}|$title").apply()
     }
 
@@ -174,8 +195,9 @@ object Fonts {
 
 data class Volume(val name: String, val path: String, val removable: Boolean)
 data class Entry(val file: File, val isDir: Boolean)
-data class VideoItem(val path: String, val title: String, val duration: Long, val size: Long, val height: Int) {
-    val folder get() = folderName(path.substringBeforeLast('/'))
+data class VideoItem(val path: String, val title: String, val duration: Long, val size: Long, val height: Int, val added: Long = 0, val name: VideoName = VideoName(title, null, null, null)) {
+    val isNew get() = System.currentTimeMillis() / 1000 - added < 7 * 86_400 && !Seen.opened(path)
+    val folder get() = niceFolder(path.substringBeforeLast('/'))
 }
 
 object Library {
@@ -218,6 +240,20 @@ object Library {
         return found + extra
     }
 
+    fun sort(videos: List<VideoItem>): List<VideoItem> {
+        val up = when (Prefs.sortBy) {
+            0 -> videos.sortedWith { x, y -> natural.compare(File(x.title), File(y.title)) }
+            2 -> videos.sortedBy { it.size }
+            3 -> videos.sortedBy { it.duration }
+            else -> videos.sortedBy { it.added }
+        }
+        return if (Prefs.sortDown) up.reversed() else up
+    }
+
+    fun series(videos: List<VideoItem>): List<Series> = videos.filter { it.name.episode != null }
+        .groupBy { it.name.title.lowercase() }.values.filter { it.size > 1 }
+        .map { g -> Series(g.first().name.title, g.sortedWith(compareBy({ it.name.season }, { it.name.episode }))) }
+
     fun list(dir: File): List<Entry> {
         val all = dir.listFiles().orEmpty().filter { !it.name.startsWith(".") }
         return all.filter { it.isDirectory && it.name != "Android" }.sortedWith(natural).map { Entry(it, true) } +
@@ -233,12 +269,13 @@ object Library {
         @Suppress("DEPRECATION") val data = MediaStore.Video.Media.DATA
         ctx.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(data, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT),
+            arrayOf(data, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT, MediaStore.Video.Media.DATE_ADDED),
             null, null, MediaStore.Video.Media.DATE_ADDED + " DESC"
         )?.use { c ->
             while (c.moveToNext()) {
                 val path = c.getString(0) ?: continue
-                out += VideoItem(path, niceName(File(path).nameWithoutExtension), c.getLong(1), c.getLong(2), minOf(c.getInt(3), c.getInt(4)))
+                val name = VideoName.parse(File(path).nameWithoutExtension, folderName(path.substringBeforeLast('/')))
+                out += VideoItem(path, name.text, c.getLong(1), c.getLong(2), minOf(c.getInt(3), c.getInt(4)), c.getLong(5), name)
             }
         }
         out

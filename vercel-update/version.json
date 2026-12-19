@@ -1,7 +1,7 @@
 {
-  "versionCode": 3,
-  "versionName": "0.2.1",
+  "versionCode": 4,
+  "versionName": "0.3.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "2a0869676f524461e41d47236d2ce9508f92af3d83cf8b218760a28a06d2866a",
-  "notes": "New design for phones and TVs with light and dark themes, live picture while seeking, zoom that stays centred, sound up to 200%, frosted glass. Updates also install when storage is low."
+  "sha256": "0ce1d646740f60afa5abf45e75315f5d6d341dd73c85b40ccd80b1d18d25ca5d",
+  "notes": "Series with posters, Open link, sorting and grid, hold for 2x, sleep timer, small window, slide to unlock, and Material 3 Expressive motion everywhere."
 }

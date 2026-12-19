@@ -84,9 +84,9 @@ private fun Welcome(requestAccess: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocusSafely() }
     Column(Modifier.fillMaxSize().background(Ink).padding(32.dp, 72.dp), Arrangement.Bottom) {
-        Icon(painterResource(R.drawable.ic_play_circle), null, Modifier.size(56.dp), tint = AccentText)
-        Text("Your videos,\nyour size.", Modifier.padding(top = 18.dp), color = Paper, fontSize = 42.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp)
-        Text("Allow file access so Pulse Player can find your videos and the subtitles next to them.", Modifier.widthIn(max = 420.dp).padding(top = 14.dp, bottom = 26.dp), color = Quiet, fontSize = 16.sp)
-        PillButton("Allow access", Modifier.focusRequester(focus), requestAccess)
+        Icon(painterResource(R.drawable.ic_play_circle), null, Modifier.pop().size(56.dp), tint = AccentText)
+        Text("Your videos,\nyour size.", Modifier.arrive(1).padding(top = 18.dp), color = Paper, fontSize = 42.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp)
+        Text("Allow file access so Pulse Player can find your videos and the subtitles next to them.", Modifier.arrive(2).widthIn(max = 420.dp).padding(top = 14.dp, bottom = 26.dp), color = Quiet, fontSize = 16.sp)
+        PillButton("Allow access", Modifier.arrive(3).focusRequester(focus), requestAccess)
     }
 }
