@@ -9,9 +9,6 @@ plugins {
 val ota = JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file("vercel-update/version.json")).asText.get()) as Map<*, *>
 val updateBase = providers.fileContents(layout.projectDirectory.file("vercel-update/address.txt")).asText.orElse("").get().trim()
 
-// OpenSubtitles.com API key, one line in a git-ignored file. Empty = the online search says it is not set up.
-val subtitleKey = providers.fileContents(layout.projectDirectory.file("opensubtitles-key.txt")).asText.orElse("").get().trim()
-
 // Password: environment, else the macOS Keychain. Never stored in the project.
 val signingPassword: Provider<String> = providers.environmentVariable("PULSE_KS_PASS").orElse(
     providers.exec {
@@ -30,7 +27,6 @@ android {
         targetSdk = 35
         versionCode = (ota["versionCode"] as Number).toInt()
         versionName = ota["versionName"] as String
-        buildConfigField("String", "SUBTITLE_KEY", "\"$subtitleKey\"")
         buildConfigField("String", "UPDATE_BASE", "\"$updateBase\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } // TCL is 64-bit, Vu is 32-bit
     }

@@ -1,7 +1,6 @@
 package com.pulseplayer.app
 
 import android.content.Context
-import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,17 +11,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
-data class OnlineSub(
-    val fileId: Long, val language: String, val release: String, val downloads: Int,
-    val exactMatch: Boolean, val machineMade: Boolean, val hearingImpaired: Boolean
-)
+data class OnlineSub(val url: String, val language: String, val release: String, val score: Int)
+/** A film or show the name could mean. */
+data class TitleMatch(val id: String, val name: String, val year: String, val series: Boolean)
 
 /** What the file name says: "Show.Name.S02E05.1080p.mkv" is Show Name, season 2, episode 5. */
 data class VideoName(val title: String, val season: Int?, val episode: Int?, val year: Int?) {
@@ -49,118 +44,115 @@ data class VideoName(val title: String, val season: Int?, val episode: Int?, val
     }
 }
 
-/** Finds subtitles on OpenSubtitles.com and saves them next to the video. */
+/**
+ * Finds subtitles and saves them next to the video. No account or key is needed: the title is looked up in Cinemeta and
+ * the subtitles come from OpenSubtitles, both through Stremio's public add-ons.
+ */
 object OnlineSubs {
-    private const val API = "https://api.opensubtitles.com/api/v1"
+    private const val TITLES = "https://v3-cinemeta.strem.io"
+    private const val SUBTITLES = "https://opensubtitles-v3.strem.io"
     private const val MAX_BYTES = 8_000_000
 
-    var results by mutableStateOf<List<OnlineSub>>(emptyList()); private set
+    /** Everything found, all languages together. */
+    var found by mutableStateOf<List<OnlineSub>>(emptyList()); private set
+    var matches by mutableStateOf<List<TitleMatch>>(emptyList()); private set
+    var match by mutableStateOf<TitleMatch?>(null); private set
     var status by mutableStateOf(""); private set
     var busy by mutableStateOf(false); private set
-    var languages by mutableStateOf<List<Pair<String, String>>>(emptyList()); private set
     var words by mutableStateOf(""); private set
 
-    fun languageLabel(code: String) = if (code == "all") "All languages"
-        else languages.firstOrNull { it.first == code }?.second ?: java.util.Locale.forLanguageTag(code).displayLanguage
+    /** Languages that exist for this video: the preferred one first, then the ones with the most subtitles. */
+    val languages: List<String> get() = found.groupBy { it.language }.entries.sortedWith(compareByDescending<Map.Entry<String, List<OnlineSub>>> { it.key == Prefs.subLanguage }.thenByDescending { it.value.size }).map { it.key }
+    val language: String? get() = languages.let { l -> if (Prefs.subLanguage in l) Prefs.subLanguage else if ("eng" in l) "eng" else l.firstOrNull() }
+    val results: List<OnlineSub> get() = language.let { l -> found.filter { it.language == l } }
+
+    private val special = mapOf("pob" to "Portuguese (Brazil)", "zht" to "Chinese (traditional)", "zho" to "Chinese", "spl" to "Spanish (Latin America)", "spn" to "Spanish (Spain)")
+    fun languageLabel(code: String): String = special[code] ?: java.util.Locale(code).displayLanguage.replaceFirstChar { it.uppercase() }
+    /** Other players know "en" better than "eng". */
+    private fun shortCode(code: String): String = when (code) { "pob" -> "pt-BR"; "zht" -> "zh-TW"; "spl", "spn" -> "es"
+        else -> java.util.Locale.getISOLanguages().firstOrNull { runCatching { java.util.Locale(it).isO3Language == code }.getOrDefault(false) } ?: code }
 
     /** A new video: forget the last search. */
     fun reset(path: String, title: String) {
-        results = emptyList(); status = ""
+        found = emptyList(); matches = emptyList(); match = null; status = ""
         words = VideoName.parse(title, if (path.startsWith("/")) File(path).parentFile?.name.orEmpty() else "").text
     }
 
-    suspend fun loadLanguages() {
-        if (languages.isNotEmpty()) return
-        runCatching {
-            withContext(Dispatchers.IO) {
-                val a = call("GET", "$API/infos/languages").getJSONArray("data")
-                (0 until a.length()).map { a.getJSONObject(it) }.map { it.getString("language_code").lowercase() to it.getString("language_name") }.sortedBy { it.second }
-            }
-        }.onSuccess { languages = it }.onFailure { if (it is CancellationException) throw it else status = message(it) }
+    suspend fun search(path: String, newWords: String = words) = work("Searching…") {
+        words = newWords.trim()
+        found = emptyList(); matches = emptyList(); match = null
+        val name = VideoName.parse(words)
+        val year = name.year ?: if (path.startsWith("/")) VideoName.parse(File(path).parentFile?.name.orEmpty()).year else null
+        val all = withContext(Dispatchers.IO) {
+            val series = name.episode != null
+            titles(name.title, series).ifEmpty { titles(name.title, !series) }
+        }
+        fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        // Same name and year, then same name, then same year, then the site's own order
+        val sorted = all.sortedByDescending { (if (plain(it.name) == plain(name.title)) 2 else 0) + (if (year != null && it.year.startsWith("$year")) (if (plain(it.name).contains(plain(name.title))) 3 else 1) else 0) }
+        matches = sorted.take(5)
+        val best = sorted.firstOrNull()
+        // Only go on by itself when the name fits; a wrong film would give wrong subtitles
+        val fits = best != null && plain(best.name).let { it.contains(plain(name.title)) || plain(name.title).contains(it) }
+        if (fits) load(best!!, name, path) else status = if (best == null) "No film or show with this name." else "Which one is it?"
     }
 
-    suspend fun search(path: String, newWords: String = words) {
-        if (busy) return
-        words = newWords.trim()
-        if (BuildConfig.SUBTITLE_KEY.isEmpty()) { status = "Online subtitles are not set up yet"; return }
-        busy = true; results = emptyList(); status = "Searching…"
-        try {
-            val name = VideoName.parse(words)
-            val found = withContext(Dispatchers.IO) {
-                val hash = if (path.startsWith("/")) runCatching { movieHash(File(path)) }.getOrNull() else null
-                find(name, hash, name.year).ifEmpty { if (name.year != null) find(name, hash, null) else emptyList() }
-            }
-            results = found
-            status = if (found.isEmpty()) "Nothing found. Try other words or another language." else ""
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            status = message(e)
-        } finally {
-            busy = false
+    /** The user picked another film or show with the same name. */
+    suspend fun choose(path: String, m: TitleMatch) = work("Searching…") { load(m, VideoName.parse(words), path) }
+
+    private suspend fun load(m: TitleMatch, name: VideoName, path: String) {
+        match = m; found = emptyList()
+        val id = if (m.series) "series/${m.id}:${name.season ?: 1}:${name.episode ?: 1}" else "movie/${m.id}"
+        val file = path.substringAfterLast('/').lowercase()
+        found = withContext(Dispatchers.IO) {
+            val a = get("$SUBTITLES/subtitles/$id.json").optJSONArray("subtitles") ?: JSONArray()
+            (0 until a.length()).mapNotNull { i ->
+                val s = a.getJSONObject(i)
+                val url = s.optString("url")
+                if (!url.startsWith("https://")) return@mapNotNull null
+                val release = listOf("movieReleaseName", "subtitleFileName").map { s.optString(it) }.firstOrNull { it.isNotBlank() && it != "null" } ?: m.name
+                OnlineSub(url, s.optString("lang").lowercase().ifEmpty { "und" }, release.trim(), similarity(file, release.lowercase()))
+            }.distinctBy { it.url }.sortedByDescending { it.score }
+        }
+        status = if (found.isEmpty()) "No subtitles for this one yet." else ""
+    }
+
+    private val SPLIT = Regex("[^a-z0-9]+")
+    private val SOURCE = setOf("bluray", "brrip", "bdrip", "web", "webrip", "dl", "hdtv", "dvdrip", "hdrip", "cam", "remux", "nf", "amzn", "dsnp")
+    /** Subtitles made for the same release are in time with the picture: same source counts most, then shared words. */
+    private fun similarity(file: String, release: String): Int {
+        val f = file.split(SPLIT).toSet(); val r = release.split(SPLIT).toSet()
+        return (f intersect r intersect SOURCE).size * 4 + (f intersect r).size
+    }
+
+    private fun titles(title: String, series: Boolean): List<TitleMatch> {
+        val type = if (series) "series" else "movie"
+        val a = get("$TITLES/catalog/$type/top/search=${URLEncoder.encode(title, "UTF-8").replace("+", "%20")}.json").optJSONArray("metas") ?: JSONArray()
+        return (0 until a.length()).map { a.getJSONObject(it) }.mapNotNull { m ->
+            val id = m.optString("imdb_id").ifEmpty { m.optString("id") }
+            if (!id.startsWith("tt")) null else TitleMatch(id, m.optString("name"), m.optString("releaseInfo").takeIf { it != "null" }.orEmpty(), series)
         }
     }
 
-    private fun find(name: VideoName, hash: String?, year: Int?): List<OnlineSub> {
-        // The service wants lower-case values and parameters in alphabetical order
-        val params = sortedMapOf("query" to name.title.lowercase())
-        if (Prefs.subLanguage != "all") params["languages"] = Prefs.subLanguage
-        if (hash != null) params["moviehash"] = hash
-        if (name.season != null && name.episode != null) {
-            params["season_number"] = "${name.season}"; params["episode_number"] = "${name.episode}"
-        } else if (year != null) params["year"] = "$year"
-        val query = params.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
-        val data = call("GET", "$API/subtitles?$query").optJSONArray("data") ?: JSONArray()
-        return (0 until data.length()).mapNotNull { i ->
-            val a = data.getJSONObject(i).optJSONObject("attributes") ?: return@mapNotNull null
-            val files = a.optJSONArray("files") ?: return@mapNotNull null
-            if (files.length() != 1) return@mapNotNull null // split over several CDs: would not fit one video file
-            val f = files.getJSONObject(0)
-            OnlineSub(
-                f.getLong("file_id"), a.optString("language").lowercase(),
-                a.optString("release").takeIf { it.isNotBlank() && it != "null" } ?: f.optString("file_name", "Subtitle"),
-                a.optInt("download_count"), a.optBoolean("moviehash_match"),
-                a.optBoolean("ai_translated") || a.optBoolean("machine_translated"), a.optBoolean("hearing_impaired")
-            )
-        }.sortedWith(compareByDescending<OnlineSub> { it.exactMatch }.thenBy { it.machineMade }.thenByDescending { it.downloads })
+    private suspend fun work(label: String, block: suspend () -> Unit) {
+        if (busy) return
+        busy = true; status = label
+        try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { status = message(e) } finally { busy = false }
     }
 
     /** @return the saved file and whether it is next to the video; null when it failed ([status] says why). */
     suspend fun download(ctx: Context, sub: OnlineSub, path: String): Pair<File, Boolean>? {
-        if (busy) return null
-        busy = true; status = "Downloading…"
-        try {
-            val saved = withContext(Dispatchers.IO) {
-                val answer = call("POST", "$API/download", JSONObject().put("file_id", sub.fileId).put("sub_format", "srt"))
-                val link = answer.getString("link")
-                if (!link.startsWith("https://")) throw IOException("Unexpected download address")
-                val c = URL(link).openConnection() as HttpURLConnection
-                c.connectTimeout = 15_000; c.readTimeout = 20_000
-                c.setRequestProperty("User-Agent", userAgent)
-                val bytes = c.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buf = ByteArray(16 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        if (out.size() > MAX_BYTES) throw IOException("The file is too large to be a subtitle")
-                    }
-                    out.toByteArray()
-                }
-                if (!String(bytes, Charsets.UTF_8).contains("-->")) throw IOException("The downloaded file is not a subtitle")
-                save(ctx, bytes, path, sub.language)
+        var saved: Pair<File, Boolean>? = null
+        work("Downloading…") {
+            saved = withContext(Dispatchers.IO) {
+                val bytes = bytes(sub.url)
+                val text = String(bytes, Charsets.UTF_8)
+                if (!text.contains("-->")) throw IOException("This file is not a subtitle. Try another one.")
+                save(ctx, bytes, path, shortCode(sub.language))
             }
             status = ""
-            return saved
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            status = message(e)
-            return null
-        } finally {
-            busy = false
         }
+        return saved
     }
 
     /** Next to the video as "Movie.en.srt", so any other player finds it too. Some TVs mount drives read-only: then keep it in the app. */
@@ -191,56 +183,40 @@ object OnlineSubs {
         return file
     }
 
-    /** OpenSubtitles' fingerprint of a file: size plus the 64-bit sums of its first and last 64 KB. */
-    private fun movieHash(f: File): String? {
-        val chunk = 65536
-        val size = f.length()
-        if (size < chunk * 2) return null
-        var sum = size
-        RandomAccessFile(f, "r").use { r ->
-            for (start in longArrayOf(0, size - chunk)) {
-                val b = ByteArray(chunk)
-                r.seek(start); r.readFully(b)
-                val longs = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asLongBuffer()
-                while (longs.hasRemaining()) sum += longs.get()
-            }
+    private val userAgent = "PulsePlayer/${BuildConfig.VERSION_NAME}"
+    private class ServiceError(val code: Int) : IOException("HTTP $code")
+
+    private fun get(url: String) = JSONObject(String(bytes(url), Charsets.UTF_8))
+
+    private fun bytes(url: String): ByteArray {
+        var last: IOException? = null
+        repeat(2) { // mobile networks drop connections now and then
+            val c = URL(url).openConnection() as HttpURLConnection
+            try {
+                c.connectTimeout = 12_000; c.readTimeout = 20_000
+                c.setRequestProperty("User-Agent", userAgent)
+                if (c.responseCode !in 200..299) throw ServiceError(c.responseCode)
+                return c.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > MAX_BYTES) throw IOException("The answer is too large")
+                    }
+                    out.toByteArray()
+                }
+            } catch (e: ServiceError) { throw e } catch (e: IOException) { last = e } finally { c.disconnect() }
         }
-        return "%016x".format(sum)
+        throw last!!
     }
 
-    private val userAgent = "PulsePlayer v${BuildConfig.VERSION_NAME}"
-
-    private class ServiceError(val code: Int, text: String) : IOException(text)
-
-    private fun call(method: String, url: String, body: JSONObject? = null): JSONObject {
-        val c = URL(url).openConnection() as HttpURLConnection
-        try {
-            c.requestMethod = method
-            c.connectTimeout = 15_000; c.readTimeout = 20_000
-            c.setRequestProperty("Api-Key", BuildConfig.SUBTITLE_KEY)
-            c.setRequestProperty("User-Agent", userAgent)
-            c.setRequestProperty("Accept", "application/json")
-            if (body != null) {
-                c.setRequestProperty("Content-Type", "application/json")
-                c.doOutput = true
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-            }
-            val code = c.responseCode
-            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) throw ServiceError(code, runCatching { JSONObject(text).optString("message") }.getOrNull().orEmpty())
-            return JSONObject(text)
-        } finally {
-            c.disconnect()
-        }
-    }
-
-    private fun message(e: Throwable): String = when {
-        e is ServiceError && e.code in setOf(401, 403) -> "OpenSubtitles refused the app's key"
-        e is ServiceError && e.code == 406 -> e.message?.ifBlank { null } ?: "Today's download limit is used up. Try again tomorrow."
-        e is ServiceError && e.code == 429 -> "Too many requests. Wait a few seconds and try again."
-        e is ServiceError -> "OpenSubtitles is not available right now (${e.code})"
-        e is java.net.UnknownHostException || e is java.net.ConnectException -> "No internet connection"
-        e is java.net.SocketTimeoutException -> "The connection is too slow. Try again."
-        else -> e.message ?: "Something went wrong"
+    private fun message(e: Throwable): String = when (e) {
+        is ServiceError -> if (e.code == 404) "Nothing found for this one." else "The subtitle service is not available right now. Try again later."
+        is java.net.UnknownHostException, is java.net.ConnectException -> "No internet connection."
+        is java.net.SocketTimeoutException -> "The connection is too slow. Try again."
+        is org.json.JSONException -> "The subtitle service gave no useful answer. Try again later."
+        else -> e.message ?: "Something went wrong. Try again."
     }
 }

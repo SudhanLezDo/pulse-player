@@ -23,8 +23,7 @@ keytool -genkeypair -alias pulseplayer -keyalg RSA -keysize 3072 -validity 36500
 PULSE_KS_PASS='your key password' ./gradlew assembleRelease
 ```
 
-An app signed with your own key cannot update one signed with ours. For the online subtitle search, put an
-[OpenSubtitles.com](https://www.opensubtitles.com) API key in `opensubtitles-key.txt`.
+An app signed with your own key cannot update one signed with ours.
 
 `vercel-update/address.txt` is the address the app checks for updates. Empty it in your own version.
 

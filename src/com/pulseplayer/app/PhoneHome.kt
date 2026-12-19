@@ -60,7 +60,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class HomeData(val recent: List<ResumeEntry>, val volumes: List<Volume>, val videos: List<VideoItem>) {
+class HomeData(recent: List<ResumeEntry>, val volumes: List<Volume>, everything: List<VideoItem>) {
+    /** Folders that can be shown or hidden, also the hidden ones. */
+    val allFolders = (everything.map { it.path.substringBeforeLast('/') } + Prefs.hiddenFolders).distinct()
+    val videos = everything.filter { !Prefs.isHidden(it.path) }
+    val recent = recent.filter { !Prefs.isHidden(it.path) }
     /** Folder path to its videos, in the order of the newest video. */
     val folders = videos.groupBy { it.path.substringBeforeLast('/') }.toList()
     val series = Library.series(videos)
@@ -72,21 +76,21 @@ class HomeData(val recent: List<ResumeEntry>, val volumes: List<Volume>, val vid
 @Composable
 fun rememberHomeData(refresh: Int): HomeData? {
     val ctx = LocalContext.current
-    return produceState<HomeData?>(null, refresh) { value = withContext(Dispatchers.IO) { HomeData(Resume.recent(), Library.volumes(ctx), Library.videos(ctx)) } }.value
+    return produceState<HomeData?>(null, refresh, Prefs.hiddenFolders, Resume.edits) { value = withContext(Dispatchers.IO) { HomeData(Resume.recent(), Library.volumes(ctx), Library.videos(ctx)) } }.value
 }
 
 private enum class Tab(val label: String, val icon: Int) { WATCH("Watch", R.drawable.ic_play_circle), FOLDERS("Folders", R.drawable.ic_folder), SETTINGS("Settings", R.drawable.ic_tune) }
 
-private data class PageSpot(val tab: Tab, val open: Any?, val style: Boolean, val steps: Int, val ready: Boolean) { val depth get() = tab.ordinal * 100 + steps + if (style) 1 else 0 }
+private data class PageSpot(val tab: Tab, val open: Any?, val style: Int, val steps: Int, val ready: Boolean) { val depth get() = tab.ordinal * 100 + steps + style }
 
 @Composable
 fun PhoneHome(refresh: Int) {
     val data = rememberHomeData(refresh)
     var tab by remember { mutableStateOf(Tab.WATCH) }
     val path = remember { mutableStateListOf<Any>() } // open folders (File) and shows (title)
-    var style by remember { mutableStateOf(false) }
+    var style by remember { mutableStateOf(0) } // settings: 1 = subtitle style, 2 = folders
     BackHandler(tab != Tab.WATCH || path.isNotEmpty()) {
-        when { tab == Tab.SETTINGS && style -> style = false; tab != Tab.SETTINGS && path.isNotEmpty() -> path.removeAt(path.lastIndex); else -> tab = Tab.WATCH }
+        when { tab == Tab.SETTINGS && style > 0 -> style = 0; tab != Tab.SETTINGS && path.isNotEmpty() -> path.removeAt(path.lastIndex); else -> tab = Tab.WATCH }
     }
     LaunchedEffect(refresh) { Update.check(force = false) }
     val places = rememberSaveableStateHolder() // each page keeps its scroll position
@@ -104,20 +108,28 @@ fun PhoneHome(refresh: Int) {
                         t != Tab.SETTINGS && folder is String -> ShowPage(data.series.firstOrNull { it.title == folder }, refresh) { path.removeAt(path.lastIndex) }
                         t == Tab.WATCH -> Watch(data, refresh) { path.add(it.title) }
                         t == Tab.FOLDERS -> Folders(data) { path.add(it) }
-                        s -> StylePage { style = false }
-                        else -> PhoneSettings { style = true }
+                        s == 1 -> StylePage { style = 0 }
+                        s == 2 -> HiddenPage(data) { style = 0 }
+                        else -> PhoneSettings(data, { style = 1 }, { style = 2 })
                     } }
                 }
             }
-            // Keeps the clock readable while the list scrolls under it
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Ink.copy(alpha = 0.9f)))
+            SoftEdge(page, top = true)
+            SoftEdge(page, top = false, Modifier.align(Alignment.BottomCenter))
             // The navigation bar of the Pulse apps: 64dp floating pill, 56 x 32 indicator, label below
             Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp, 0.dp, 16.dp, 12.dp).widthIn(max = 420.dp).fillMaxWidth().height(64.dp)
-                    .pane(CircleShape).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically
-            ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { path.clear(); style = false; tab = t } } }
+                Modifier.align(Alignment.BottomCenter).padding(bottom = barGap()).width(288.dp).height(64.dp)
+                    .pane(CircleShape).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically
+            ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { path.clear(); style = 0; tab = t } } }
         }
     }
+}
+
+/** Just above the gesture pill; a row of system buttons needs its full height. */
+@Composable
+private fun barGap(): androidx.compose.ui.unit.Dp {
+    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    return if (inset > 34.dp) inset + 4.dp else maxOf(inset - 4.dp, 10.dp)
 }
 
 @Composable
@@ -198,7 +210,7 @@ private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
                     val focus = remember { FocusRequester() }
                     LaunchedEffect(Unit) { focus.requestFocusSafely() }
                     Field(words, "Search your videos", Modifier.fillMaxWidth().focusRequester(focus)) { words = it }
-                } else Title("Watch", Modifier.fillMaxWidth()) }
+                } else Brand(42.dp, 27.sp, Modifier.fillMaxWidth()) }
                 RoundIcon(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "Close search" else "Search") { searching = !searching; words = "" }
                 Box {
                     RoundIcon(R.drawable.ic_more_vert, "More") { menu = true }
@@ -253,12 +265,14 @@ private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, folder: Bo
 @Composable
 private fun Continue(recent: List<ResumeEntry>) {
     val state = rememberPagerState { recent.size }
-    HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp) { i ->
-        val r = recent[i]
+    var ask by remember { mutableStateOf<ResumeEntry?>(null) }
+    ask?.let { UnlistDialog(it) { ask = null } }
+    HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
+        val r = recent.getOrNull(i) ?: return@HorizontalPager
         val (spot, open) = rememberOpener(r.path)
         val name = remember(r.title) { VideoName.parse(r.title) }
         val away = kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
-        Column(Modifier.graphicsLayer { scaleY = 1f - away * 0.06f; alpha = 1f - away * 0.45f }.press(RoundedCornerShape(30.dp), onClick = open)) {
+        Column(Modifier.graphicsLayer { scaleY = 1f - away * 0.06f; alpha = 1f - away * 0.45f }.press(RoundedCornerShape(30.dp), onHold = { ask = r }, onClick = open)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).then(spot).clip(RoundedCornerShape(30.dp))) {
                 Thumb(r.path, Modifier.fillMaxSize())
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).height(5.dp).clip(CircleShape).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(filled(r.pos.toFloat() / r.dur.coerceAtLeast(1))).fillMaxHeight().background(Glow)) }
@@ -436,10 +450,13 @@ private fun SortDialog(close: () -> Unit) = Sheet("Sort and view", close) {
 // ---------------------------------------------------------------- folders
 
 @Composable
-private fun Folders(d: HomeData, open: (File) -> Unit) = Page {
+private fun Folders(d: HomeData, open: (File) -> Unit) {
+    var ask by remember { mutableStateOf<String?>(null) }
+    ask?.let { HideDialog(it) { ask = null } }
+    Page {
     item { Title("Folders", Modifier.padding(20.dp, 8.dp, 20.dp, 10.dp)) }
     itemsIndexed(d.folders, key = { _, f -> f.first }) { i, (dir, videos) ->
-        Row(Modifier.arrive(i).fillMaxWidth().press { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i).fillMaxWidth().press(onHold = { ask = dir }) { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(96.dp, 70.dp)) { // a small stack of the newest pictures
                 if (videos.size > 1) Thumb(videos[1].path, Modifier.align(Alignment.TopCenter).size(80.dp, 52.dp).clip(RoundedCornerShape(14.dp)))
                 Thumb(videos[0].path, Modifier.align(Alignment.BottomCenter).size(96.dp, 60.dp).clip(RoundedCornerShape(16.dp)))
@@ -454,10 +471,35 @@ private fun Folders(d: HomeData, open: (File) -> Unit) = Page {
     }
     item { Section("Browse storage") }
     items(d.volumes) { v -> FileRow(v.name, if (v.removable) R.drawable.ic_usb else R.drawable.ic_hard_drive) { open(File(v.path)) } }
+    }
+}
+
+/** After holding a video in "Continue watching". */
+@Composable
+fun UnlistDialog(r: ResumeEntry, close: () -> Unit) = Sheet(niceName(r.title), close) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+    Text("Remove it from Continue watching? It comes back when you watch it again.", Modifier.padding(bottom = 18.dp), color = Quiet, fontSize = 15.sp)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp, Alignment.End)) { Chip("Cancel", false) { close() }; Box(Modifier.focusRequester(focus)) { Chip("Remove", true) { Resume.unlist(r.path); close() } } }
+}
+
+/** After holding a folder. It can be shown again in the settings. */
+@Composable
+fun HideDialog(folder: String, close: () -> Unit) = Sheet(niceFolder(folder), close) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+    Text("Hide this folder and its videos? You can show it again in Settings, under Hidden folders.", Modifier.padding(bottom = 18.dp), color = Quiet, fontSize = 15.sp)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp, Alignment.End)) { Chip("Cancel", false) { close() }; Box(Modifier.focusRequester(focus)) { Chip("Hide folder", true) { Prefs.hide(folder, true); close() } } }
+}
+
+/** Every folder with videos and a switch; switched off means hidden. */
+@Composable
+fun FolderSwitches(folders: List<String>, modifier: Modifier = Modifier) = Column(modifier.clip(RoundedCornerShape(26.dp)).background(Raised)) {
+    folders.forEach { f -> SwitchLine(niceFolder(f), f !in Prefs.hiddenFolders) { Prefs.hide(f, !it) } }
 }
 
 @Composable
-private fun FileRow(name: String, icon: Int, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().press(onClick = onClick).padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun FileRow(name: String, icon: Int, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().press(onHold = onHold, onClick = onClick).padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
     Box(Modifier.size(46.dp).clip(RoundedCornerShape(15.dp)).background(RaisedMore), contentAlignment = Alignment.Center) { Icon(painterResource(icon), null, Modifier.size(22.dp), tint = AccentText) }
     Text(name, Modifier.padding(start = 16.dp), color = Paper, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
@@ -466,7 +508,9 @@ private fun FileRow(name: String, icon: Int, onClick: () -> Unit) = Row(Modifier
 private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, open: (File) -> Unit) {
     val entries by produceState<List<Entry>?>(null, dir, refresh) { value = withContext(Dispatchers.IO) { Library.list(dir) } }
     var sorting by remember { mutableStateOf(false) }
+    var ask by remember { mutableStateOf<String?>(null) }
     if (sorting) SortDialog { sorting = false }
+    ask?.let { HideDialog(it) { ask = null } }
     val all = entries
     val videos = remember(all, Prefs.sortBy, Prefs.sortDown) {
         Library.sort(all.orEmpty().filter { !it.isDir }.map { e -> d.byPath[e.file.path] ?: VideoItem(e.file.path, niceName(e.file.nameWithoutExtension), 0, e.file.length(), 0, e.file.lastModified() / 1000) })
@@ -475,7 +519,7 @@ private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, 
         item { Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { BackTitle(niceFolder(dir.path), back) }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }; Spacer(Modifier.width(8.dp)) } }
         if (all == null) return@Page
         if (all.isEmpty()) item { Text("No videos in this folder.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
-        items(all.filter { it.isDir }, key = { it.file.path }) { e -> FileRow(e.file.name, R.drawable.ic_folder) { open(e.file) } }
+        items(all.filter { it.isDir && !Prefs.isHidden(it.file.path) }, key = { it.file.path }) { e -> FileRow(e.file.name, R.drawable.ic_folder, { ask = e.file.path }) { open(e.file) } }
         videos(videos, refresh, folder = false)
     }
 }
@@ -489,33 +533,42 @@ private fun BackTitle(text: String, back: () -> Unit) = Row(Modifier.padding(8.d
 // ---------------------------------------------------------------- settings
 
 @Composable
-private fun PhoneSettings(openStyle: () -> Unit) {
+private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     Page {
         item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 4.dp)) }
-        item { Group("Look") {
-                ChipsLine("Theme") { themeNames.forEachIndexed { i, n -> Chip(n, Prefs.theme == i) { Prefs.theme = i } } }
-                SwitchLine("Frosted glass effect", "Bars and panels blur what is behind them", Prefs.frosted) { Prefs.frosted = it }
-            } }
         item {
-            Group("Playing") {
-                SwitchLine("Play the next video", "Goes on with the next one in the folder", Prefs.autoNext) { Prefs.autoNext = it }
-                SwitchLine("Ask before resuming", "Otherwise videos carry on where you stopped", Prefs.askResume) { Prefs.askResume = it }
-                ChipsLine("Double tap skips") { listOf(5, 10, 15, 30).forEach { s -> Chip("$s s", Prefs.seekStep == s) { Prefs.seekStep = s } } }
-                ChipsLine("Video decoding", decodingHelp[Prefs.engine]) { decodingNames.forEachIndexed { i, n -> Chip(n, Prefs.engine == i) { Prefs.engine = i } } }
+            Group("Look") {
+                ChipsLine("Theme") { themeNames.forEachIndexed { i, n -> Chip(n, Prefs.theme == i) { Prefs.theme = i } } }
+                SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
+                LinkLine("Subtitle style") { openStyle() }
             }
         }
-        item { Group("Subtitles") { LinkLine("Size, font and colour", "With a preview") { openStyle() } } }
         item {
-            Group("About") {
-                LinkLine(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }) {
+            Group("Playing") {
+                SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
+                SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
+                ChipsLine("Double tap skips") { listOf(5, 10, 15, 30).forEach { s -> Chip("$s s", Prefs.seekStep == s) { Prefs.seekStep = s } } }
+                ChipsLine("Video decoding") { decodingNames.forEachIndexed { i, n -> Chip(n, Prefs.engine == i) { Prefs.engine = i } } }
+            }
+        }
+        item {
+            Group("Library") {
+                LinkLine("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}") { openFolders() }
+                LinkLine(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { BuildConfig.VERSION_NAME }) {
                     scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }
                 }
-                Text(CREDITS, Modifier.padding(18.dp, 4.dp, 18.dp, 16.dp), color = Quiet, fontSize = 12.sp)
             }
         }
     }
+}
+
+@Composable
+private fun HiddenPage(d: HomeData, back: () -> Unit) = Page {
+    item { BackTitle("Folders", back) }
+    item { Text("Switch a folder off to hide it.", Modifier.padding(22.dp, 0.dp, 22.dp, 12.dp), color = Quiet, fontSize = 14.sp) }
+    item { FolderSwitches(d.allFolders, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) }
 }
 
 @Composable
@@ -525,17 +578,20 @@ private fun Group(name: String, content: @Composable ColumnScope.() -> Unit) = C
 }
 
 @Composable
-private fun SwitchLine(name: String, help: String, on: Boolean, change: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f) { change(!on) }.padding(18.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(name, color = Paper, fontSize = 16.sp); Text(help, color = Quiet, fontSize = 13.sp) }
+private fun SwitchLine(name: String, on: Boolean, change: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f) { change(!on) }.heightIn(min = 60.dp).padding(18.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, Modifier.weight(1f).padding(end = 12.dp), color = Paper, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     androidx.compose.material3.Switch(on, change, thumbContent = { SwapIcon(if (on) R.drawable.ic_check else R.drawable.ic_close, null, 16.dp, if (on) AccentText else Raised) })
 }
 @Composable
-private fun LinkLine(name: String, help: String, onClick: () -> Unit) = Column(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f, onClick = onClick).padding(18.dp, 13.dp)) {
-    Text(name, color = Paper, fontSize = 16.sp); Text(help, color = Quiet, fontSize = 13.sp)
+private fun LinkLine(name: String, value: String = "", onClick: () -> Unit) = Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f, onClick = onClick).heightIn(min = 60.dp).padding(18.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, Modifier.weight(1f), color = Paper, fontSize = 16.sp)
+    Text(value, Modifier.padding(start = 12.dp), color = Quiet, fontSize = 14.sp, maxLines = 2)
+    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(start = 4.dp).size(22.dp), tint = Quiet)
 }
 @Composable
-private fun ChipsLine(name: String, help: String? = null, chips: @Composable RowScope.() -> Unit) = Column(Modifier.fillMaxWidth().padding(18.dp, 13.dp)) {
-    Text(name, Modifier.padding(bottom = 8.dp), color = Paper, fontSize = 16.sp); FlowRow(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { chips() }; if (help != null) Text(help, color = Quiet, fontSize = 13.sp)
+private fun ChipsLine(name: String, chips: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().padding(18.dp, 13.dp)) {
+    Text(name, Modifier.padding(bottom = 8.dp), color = Paper, fontSize = 16.sp)
+    FlowRow(Modifier.padding(bottom = 4.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { chips() }
 }
 
 @Composable

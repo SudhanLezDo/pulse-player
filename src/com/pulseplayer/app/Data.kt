@@ -7,7 +7,9 @@ import android.graphics.Typeface
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
@@ -52,13 +54,18 @@ object Prefs {
     var subBackground by Pref("subBackground", 0) // opacity percent
     var subPosition by Pref("subPosition", 6)    // percent from the bottom
     var subOverride by Pref("subOverride", true) // use my style instead of the file's
-    var subLanguage by Pref("subLanguage", "en") // for the online search
+    var subLanguage by Pref("subLanguage3", "eng") // for the online search, three letters
     // Playback
     var seekStep by Pref("seekStep", 10)
     var autoNext by Pref("autoNext", true)
     var askResume by Pref("askResume", false)
     var matchRefresh by Pref("matchRefresh", false)
     var engine by Pref("engine", 0)              // 0 automatic, 1 power saving (ExoPlayer only), 2 plays everything (mpv only)
+    // Folders that are not shown, one path per line
+    private var hidden by Pref("hidden", "")
+    val hiddenFolders: List<String> get() = hidden.split('\n').filter { it.isNotEmpty() }
+    fun hide(folder: String, on: Boolean) { hidden = (hiddenFolders - folder + (if (on) listOf(folder) else emptyList())).joinToString("\n") }
+    fun isHidden(path: String) = hiddenFolders.any { path == it || path.startsWith("$it/") }
     // Look
     var sortBy by Pref("sortBy", 1)              // 0 name, 1 date, 2 size, 3 length
     var sortDown by Pref("sortDown", true)
@@ -106,9 +113,18 @@ object Resume {
 
     fun forget(path: String) = sp.edit().remove(path).apply()
 
+    /** Changes when the list was edited, so the home screen redraws. */
+    var edits by mutableStateOf(0); private set
+    /** Takes a video off "Continue watching" but keeps its place. Time 0 = not listed; playing it again sets a new time. */
+    fun unlist(path: String) {
+        val r = get(path) ?: return
+        sp.edit().putString(path, "${r.pos}|${r.dur}|0|${r.title}").apply()
+        edits++
+    }
+
     fun recent(): List<ResumeEntry> = sp.all
         .mapNotNull { (k, v) -> (v as? String)?.let { parse(k, it) } }
-        .filter { !it.path.startsWith("/") || File(it.path).exists() }
+        .filter { it.time > 0 && (!it.path.startsWith("/") || File(it.path).exists()) }
         .sortedByDescending { it.time }.take(20)
 }
 

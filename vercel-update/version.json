@@ -1,7 +1,7 @@
 {
-  "versionCode": 4,
-  "versionName": "0.3.0",
+  "versionCode": 5,
+  "versionName": "0.3.1",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "0ce1d646740f60afa5abf45e75315f5d6d341dd73c85b40ccd80b1d18d25ca5d",
-  "notes": "Series with posters, Open link, sorting and grid, hold for 2x, sleep timer, small window, slide to unlock, and Material 3 Expressive motion everywhere."
+  "sha256": "d1b11379cc1d29305881454a549ef7403e79332bffd9009fc96db10d693af5b1",
+  "notes": "Online subtitles work without any setup, subtitle tabs, hide folders, remove from Continue watching, full thumbnails, soft blur at the edges, tighter bottom bar, separate seek bar, cleaner settings."
 }

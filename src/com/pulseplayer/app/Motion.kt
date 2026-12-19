@@ -20,7 +20,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Row
@@ -104,12 +104,12 @@ class Morph(private val base: CornerBasedShape, private val t: Float) : Shape {
 
 /** Every touchable thing: it gives way under the finger and its corners change shape. */
 @Composable
-fun Modifier.press(shape: CornerBasedShape = RoundedCornerShape(0.dp), name: String? = null, depth: Float = 0.96f, morph: Float = 0f, onClick: () -> Unit): Modifier {
+fun Modifier.press(shape: CornerBasedShape = RoundedCornerShape(0.dp), name: String? = null, depth: Float = 0.96f, morph: Float = 0f, onHold: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val size by animateFloatAsState(if (down) depth else 1f, Motion.quick(), label = "press")
     val t by animateFloatAsState(if (down) 1f else morph, Motion.quick(), label = "shape")
-    return graphicsLayer { scaleX = size; scaleY = size }.clip(Morph(shape, t)).clickable(source, null, onClickLabel = name, onClick = onClick)
+    return graphicsLayer { scaleX = size; scaleY = size }.clip(Morph(shape, t)).combinedClickable(source, null, onClickLabel = name, onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
 }
 
 /** Comes up into place once, one after another by [order]. It does not repeat when the list is scrolled back. */

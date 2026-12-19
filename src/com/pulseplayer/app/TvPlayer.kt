@@ -112,8 +112,7 @@ private fun TvControls(p: PlayerActivity) {
                 TvIcon(R.drawable.ic_audiotrack, "Sound", name) { p.openPanel(Panel.AUDIO) }
                 TvIcon(R.drawable.ic_zoom_in, "Zoom ${p.zoom.percent.roundToInt()}%", name) { p.show(Screen.ZOOM) }
                 TvIcon(R.drawable.ic_aspect_ratio, "Picture size", name) { p.openPanel(Panel.SHAPE) }
-                TvIcon(R.drawable.ic_speed, "Speed ${speedText(p.speed)}", name) { p.openPanel(Panel.SPEED) }
-                TvIcon(R.drawable.ic_bedtime, "Sleep timer and more", name) { p.openPanel(Panel.MORE) }
+                TvIcon(R.drawable.ic_more_vert, "Speed, sleep timer and more", name) { p.openPanel(Panel.MORE) }
             }
         }
     }
@@ -168,7 +167,7 @@ private data class Line(val label: String, val value: String? = null, val select
 @Composable
 private fun TvPanel(p: PlayerActivity) {
     // A new list starts at its own chosen row, with the focus there
-    val list = p.panel to (p.panel == Panel.SUB_LANGUAGE && OnlineSubs.languages.isEmpty())
+    val list = p.panel
     val focus = remember(list) { FocusRequester() }
     val rows = lines(p)
     val start = remember(list) { rows.indexOfFirst { it.selected }.coerceAtLeast(0) }
@@ -191,32 +190,29 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
     )
     Panel.SUBTITLES -> {
         val subs = p.tracks.filter { it.type == TrackType.SUBTITLE }
-        listOf(Line("Off", selected = subs.none { it.selected }) { p.select(TrackType.SUBTITLE, null) }) +
-            subs.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.SUBTITLE, t.id) } } + listOf(
-                Line("Find subtitles online") { p.findSubtitles() }, Line("Size, font and colour") { p.openPanel(Panel.SUB_STYLE) },
-                Line("Timing", delayText(p.subDelay), step = { p.changeSubDelay(p.subDelay + it * 100) }) { p.changeSubDelay(0) }
-            )
+        listOf(
+            Line("Find subtitles online") { p.findSubtitles() }, Line("Size, font and colour") { p.openPanel(Panel.SUB_STYLE) },
+            Line("Timing", delayText(p.subDelay), step = { p.changeSubDelay(p.subDelay + it * 100) }) { p.changeSubDelay(0) },
+            Line("Off", selected = subs.none { it.selected }) { p.select(TrackType.SUBTITLE, null) }
+        ) + subs.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.SUBTITLE, t.id) } }
     }
-    Panel.SUB_SEARCH -> listOf(
-        Line("Language", OnlineSubs.languageLabel(Prefs.subLanguage)) { p.chooseSubtitleLanguage() },
-        Line("Search: ${OnlineSubs.words}") { p.editSubtitleWords() }
-    ) + (if (OnlineSubs.status.isEmpty()) emptyList() else listOf(Line(OnlineSubs.status) { if (!OnlineSubs.busy) p.searchSubtitles(OnlineSubs.words) })) +
-        OnlineSubs.results.map { s -> Line(s.release + "\n" + subtitleNotes(s)) { p.downloadSubtitle(s) } }
-    Panel.SUB_LANGUAGE -> if (OnlineSubs.languages.isEmpty()) listOf(Line(OnlineSubs.status.ifEmpty { "Loading…" }) { p.chooseSubtitleLanguage() })
-        else (listOf("all" to "All languages") + OnlineSubs.languages).map { (code, name) -> Line(name, selected = Prefs.subLanguage == code) { p.subtitleLanguage(code) } }
+    Panel.SUB_SEARCH -> listOfNotNull(
+        Line(OnlineSubs.match?.let { (it.name + " " + it.year).trim() } ?: OnlineSubs.words, "Change") { p.editSubtitleWords() },
+        if (OnlineSubs.matches.size > 1) Line("Another title with this name") { OnlineSubs.matches.let { m -> p.chooseTitle(cycle(m, OnlineSubs.match ?: m[0], 1)) } } else null,
+        OnlineSubs.language?.let { l -> Line("Language", OnlineSubs.languageLabel(l), step = { Prefs.subLanguage = cycle(OnlineSubs.languages.sorted(), l, it) }) { Prefs.subLanguage = cycle(OnlineSubs.languages.sorted(), l, 1) } },
+        if (OnlineSubs.status.isEmpty()) null else Line(OnlineSubs.status) { p.searchSubtitles(OnlineSubs.words) }
+    ) + OnlineSubs.results.map { s -> Line(s.release) { p.downloadSubtitle(s) } }
     Panel.QUEUE -> p.list.map { path ->
         val n = VideoName.parse(path.substringAfterLast('/').substringBeforeLast('.'))
         Line(n.episode?.let { "Episode $it" } ?: n.text, if (path != p.uri && Seen.finished(path)) "Watched" else null, selected = path == p.uri) { p.play(path) }
     }
-    Panel.MORE -> listOf(0 to "Off", -1 to "After this video", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour").map { (m, name) -> Line("Sleep timer: $name", selected = p.sleep == m) { p.sleepIn(m) } } +
+    Panel.MORE -> listOf(Line("Speed", speedText(p.speed), step = { p.changeSpeed(p.speed + it * 0.05f) }) { p.changeSpeed(1f) }) + listOf(0 to "Off", -1 to "After this video", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour").map { (m, name) -> Line("Sleep timer: $name", selected = p.sleep == m) { p.sleepIn(m) } } +
         Line("Picture or sound problem? Try another way to play") { p.switchEngine(); p.show(Screen.HIDDEN) }
     Panel.SUB_STYLE -> subtitleStyleLines { p.subtitleStyleChanged() }
     Panel.AUDIO -> p.tracks.filter { it.type == TrackType.AUDIO }.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.AUDIO, t.id) } } + listOfNotNull(
         Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 10) }) { p.changeBoost(100) },
         if (p.audioDelaySupported) Line("Timing", delayText(p.audioDelay), step = { p.changeAudioDelay(p.audioDelay + it * 50) }) { p.changeAudioDelay(0) } else null
     )
-    Panel.SPEED -> listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { v -> Line(speedText(v), selected = abs(p.speed - v) < 0.01f) { p.changeSpeed(v) } } +
-        Line("Fine tune", speedText(p.speed), step = { p.changeSpeed(p.speed + it * 0.05f) }) { p.changeSpeed(1f) }
     Panel.SHAPE -> AspectMode.entries.map { m -> Line(m.label, selected = p.zoom.mode == m) { p.changeZoom(Zoom(m)) } } + listOfNotNull(
         Line("Zoom", "${p.zoom.percent.roundToInt()}%", step = { p.changeZoom(p.zoom.copy(percent = p.zoom.percent + it)) }) { p.show(Screen.ZOOM) },
         if (p.isLocal) Line("Use for the whole folder") { p.zoomForFolder() } else null, Line("Reset") { p.changeZoom(Zoom()) }

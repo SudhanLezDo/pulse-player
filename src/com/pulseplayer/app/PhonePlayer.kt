@@ -27,6 +27,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -102,7 +103,7 @@ fun PhonePlayer(p: PlayerActivity) {
                 enter = if (wide) Motion.sideIn() else Motion.riseIn(), exit = if (wide) Motion.sideOut() else Motion.sinkOut()
             ) {
                 Column(
-                    (if (wide) Modifier.fillMaxHeight().width(350.dp) else Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * 0.62f))
+                    (if (wide) Modifier.fillMaxHeight().width(380.dp) else Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * 0.62f))
                         .safeArea().padding(10.dp).pane(RoundedCornerShape(30.dp)).pointerInput(Unit) { detectTapGestures { } }.animateContentSize(Motion.normal()).padding(18.dp)
                 ) {
                     AnimatedContent(if (p.screen == Screen.ZOOM) Panel.SHAPE else p.panel, transitionSpec = Motion.pages { targetState.deep >= initialState.deep }, label = "sheet") { panel -> Column { Sheet(p, panel) } }
@@ -187,39 +188,42 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
 @Composable
 private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
     val at = p.seekTarget ?: p.position
-    Column(Modifier.safeArea().padding(horizontal = if (wide) 26.dp else 12.dp, vertical = 10.dp).widthIn(max = 760.dp)) {
-        if (p.scrubbing) SeekPreview(p, if (wide) 190.dp else 150.dp, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp))
-        Column(Modifier.fillMaxWidth().pane(RoundedCornerShape(24.dp)).padding(horizontal = 14.dp, vertical = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Time(formatTime(at))
-                Box(Modifier.weight(1f).padding(horizontal = 10.dp).height(36.dp).pointerInput(Unit) {
-                    awaitEachGesture {
-                        var x = awaitFirstDown().also { it.consume() }.position.x
-                        do {
-                            p.scrubTo((p.duration * (x / size.width).coerceIn(0f, 1f)).toLong())
-                            val e = awaitPointerEvent()
-                            e.changes.forEach { it.consume() }
-                            x = e.changes.first().position.x
-                        } while (e.changes.any { it.pressed })
-                        p.endScrub()
-                    }
-                }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering) }
-                Box(Modifier.press(CircleShape, "Time left or length") { Prefs.showLeft = !Prefs.showLeft }.padding(4.dp, 8.dp)) { Time(if (p.duration <= 0) (if (p.buffering) "" else "Live") else if (Prefs.showLeft) "-" + formatTime(p.duration - at) else formatTime(p.duration)) }
+    Column(Modifier.safeArea().padding(horizontal = if (wide) 30.dp else 14.dp, vertical = 8.dp).fillMaxWidth()) {
+        if (p.scrubbing) SeekPreview(p, if (wide) 190.dp else 150.dp, Modifier.padding(horizontal = 44.dp).padding(bottom = 6.dp))
+        AnimatedVisibility(full, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Round { Tap(R.drawable.ic_lock_open, "Lock the screen", size = 19.dp) { p.lock(true) } }
+                Round { Tap(R.drawable.ic_screen_rotation, "Rotate", size = 19.dp) { p.rotate() } }
+                Spacer(Modifier.weight(1f))
+                if (p.canShrink) Round { Tap(R.drawable.ic_picture_in_picture_alt, "Small window", size = 19.dp) { p.shrink() } }
+                Round { Label("${p.zoom.percent.roundToInt()}%", p.zoom.percent, "Zoom", p.zoom.percent != 100f || p.zoom.mode != AspectMode.FIT) { p.openPanel(Panel.SHAPE) } }
             }
-            AnimatedVisibility(full, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) { Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Tap(R.drawable.ic_lock_open, "Lock the screen", size = 20.dp) { p.lock(true) }
-                Tap(R.drawable.ic_screen_rotation, "Rotate", size = 20.dp) { p.rotate() }
-                if (p.canShrink) Tap(R.drawable.ic_picture_in_picture_alt, "Small window", size = 20.dp) { p.shrink() }
-                Label("${p.zoom.percent.roundToInt()}%", p.zoom.percent, "Zoom", p.zoom.percent != 100f || p.zoom.mode != AspectMode.FIT) { p.openPanel(Panel.SHAPE) }
-                Label(speedText(p.speed), p.speed, "Speed", p.speed != 1f) { p.openPanel(Panel.SPEED) }
-            } }
+        }
+        // The seek bar stands alone at the bottom, without a panel around it
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Time(formatTime(at))
+            Box(Modifier.weight(1f).padding(horizontal = 12.dp).height(40.dp).pointerInput(Unit) {
+                awaitEachGesture {
+                    var x = awaitFirstDown().also { it.consume() }.position.x
+                    do {
+                        p.scrubTo((p.duration * (x / size.width).coerceIn(0f, 1f)).toLong())
+                        val e = awaitPointerEvent()
+                        e.changes.forEach { it.consume() }
+                        x = e.changes.first().position.x
+                    } while (e.changes.any { it.pressed })
+                    p.endScrub()
+                }
+            }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering) }
+            Box(Modifier.press(CircleShape, "Time left or length") { Prefs.showLeft = !Prefs.showLeft }.padding(4.dp, 8.dp)) { Time(if (p.duration <= 0) (if (p.buffering) "" else "Live") else if (Prefs.showLeft) "-" + formatTime(p.duration - at) else formatTime(p.duration)) }
         }
     }
 }
 
-@Composable private fun Time(t: String) = Text(t, color = Color(0xE6FFFFFF), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+@Composable private fun Round(content: @Composable () -> Unit) = Box(Modifier.pane(CircleShape)) { content() }
+
+@Composable private fun Time(t: String) = Text(t, color = Color(0xE6FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
 @Composable private fun Label(text: String, value: Float, name: String, changed: Boolean, onClick: () -> Unit) =
-    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 52.dp).press(CircleShape, name, 0.88f, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 62.dp).press(CircleShape, name, 0.88f, onClick = onClick), contentAlignment = Alignment.Center) {
         val ink by animateColorAsState(if (changed) Glow else Color.White, Motion.fade(), label = "ink")
         Rolling(text, value, ink, 14.sp)
     }
@@ -285,10 +289,11 @@ private fun Choice(text: String, selected: Boolean, note: String? = null, onClic
 
 @Composable
 private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
-    val inner = panel in setOf(Panel.SUB_STYLE, Panel.SUB_SEARCH, Panel.SUB_LANGUAGE)
-    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (inner) Tap(R.drawable.ic_arrow_back, "Back") { p.back() }
-        Text(if (panel == Panel.SHAPE) "Zoom and size" else panel.title, Modifier.weight(1f).padding(start = 4.dp), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+    val tabs = listOf(Panel.SUBTITLES to "Tracks", Panel.SUB_STYLE to "Style", Panel.SUB_SEARCH to "Online")
+    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tabs.any { it.first == panel }) Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
+            tabs.forEach { (to, name) -> Chip(name, panel == to) { if (to == Panel.SUB_SEARCH) p.findSubtitles() else p.openPanel(to) } }
+        } else Text(if (panel == Panel.SHAPE) "Zoom and size" else panel.title, Modifier.weight(1f).padding(start = 4.dp), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         if (panel != Panel.RESUME) Tap(R.drawable.ic_close, "Close", size = 20.dp) { p.show(Screen.HIDDEN) }
     }
     LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -309,10 +314,6 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 Text("Picture size", Modifier.padding(top = 10.dp), color = Quiet, fontSize = 13.sp)
                 ChipRow { AspectMode.entries.forEach { m -> Chip(m.label, p.zoom.mode == m) { p.changeZoom(Zoom(m)) } } }
             }
-            Panel.SPEED -> item {
-                SliderLine("Speed", speedText(p.speed), p.speed, 0.25f..3f, 1f) { v -> p.changeSpeed((v * 20).roundToInt() / 20f) }
-                ChipRow { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { v -> Chip(speedText(v), abs(v - p.speed) < 0.01f) { p.changeSpeed(v) } } }
-            }
             Panel.AUDIO -> {
                 items(p.tracks.filter { it.type == TrackType.AUDIO }) { t -> Choice(t.label, t.selected) { p.select(TrackType.AUDIO, t.id) } }
                 item {
@@ -325,10 +326,6 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 val subs = p.tracks.filter { it.type == TrackType.SUBTITLE }
                 item { Choice("Off", subs.none { it.selected }) { p.select(TrackType.SUBTITLE, null) } }
                 items(subs) { t -> Choice(t.label, t.selected) { p.select(TrackType.SUBTITLE, t.id) } }
-                item {
-                    ChipRow { Chip("Find online", true) { p.findSubtitles() }; Chip("Size, font and colour", false) { p.openPanel(Panel.SUB_STYLE) } }
-                    SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }
-                }
             }
             Panel.QUEUE -> items(p.list) { path ->
                 val n = remember(path) { VideoName.parse(path.substringAfterLast('/').substringBeforeLast('.')) }
@@ -342,6 +339,9 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 }
             }
             Panel.MORE -> item {
+                SliderLine("Speed", speedText(p.speed), p.speed, 0.25f..3f, 1f) { v -> p.changeSpeed((v * 20).roundToInt() / 20f) }
+                ChipRow { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { v -> Chip(speedText(v), abs(v - p.speed) < 0.01f) { p.changeSpeed(v) } } }
+                Spacer(Modifier.height(10.dp))
                 Text("Sleep timer", color = Color(0xD9FFFFFF), fontSize = 13.sp)
                 ChipRow {
                     Chip("Off", p.sleep == 0) { p.sleepIn(0) }; Chip("After this video", p.sleep < 0) { p.sleepIn(-1) }
@@ -351,18 +351,21 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 Choice("Play the next video automatically", Prefs.autoNext) { Prefs.autoNext = !Prefs.autoNext }
                 Choice("Picture or sound problem?", false, "Try another way to play this video") { p.switchEngine(); p.show(Screen.HIDDEN) }
             }
-            Panel.SUB_STYLE -> item { SubtitleStyle { p.subtitleStyleChanged() } }
+            Panel.SUB_STYLE -> item {
+                SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }
+                SubtitleStyle { p.subtitleStyleChanged() }
+            }
             Panel.SUB_SEARCH -> {
                 item {
-                    ChipRow { Chip(OnlineSubs.languageLabel(Prefs.subLanguage), true) { p.chooseSubtitleLanguage() }; Chip("“${OnlineSubs.words}”", false) { p.editSubtitleWords() } }
+                    ChipRow {
+                        OnlineSubs.matches.forEach { m -> Chip((m.name + " " + m.year).trim(), m == OnlineSubs.match) { p.chooseTitle(m) } }
+                        if (!OnlineSubs.busy) Chip("Other name…", false) { p.editSubtitleWords() }
+                    }
+                    if (OnlineSubs.languages.isNotEmpty()) ChipRow { OnlineSubs.languages.forEach { l -> Chip(OnlineSubs.languageLabel(l), l == OnlineSubs.language) { Prefs.subLanguage = l } } }
                     if (OnlineSubs.busy) Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) { Waiting(size = 48.dp) }
-                    if (OnlineSubs.status.isNotEmpty()) Text(OnlineSubs.status, Modifier.padding(12.dp), color = Quiet, fontSize = 14.sp)
+                    if (OnlineSubs.status.isNotEmpty()) Text(OnlineSubs.status, Modifier.fillMaxWidth().padding(12.dp), color = Color(0xD9FFFFFF), fontSize = 14.sp, textAlign = TextAlign.Center)
                 }
-                items(OnlineSubs.results) { s -> Choice(s.release, false, subtitleNotes(s)) { p.downloadSubtitle(s) } }
-            }
-            Panel.SUB_LANGUAGE -> {
-                if (OnlineSubs.languages.isEmpty()) item { Choice(OnlineSubs.status.ifEmpty { "Loading…" }, false) { p.chooseSubtitleLanguage() } }
-                else items(listOf("all" to "All languages") + OnlineSubs.languages) { (code, name) -> Choice(name, Prefs.subLanguage == code) { p.subtitleLanguage(code) } }
+                itemsIndexed(OnlineSubs.results, key = { _, s -> s.url }) { i, s -> Choice(s.release, false, if (i == 0 && s.score >= 6) "Best match for this file" else null) { p.downloadSubtitle(s) } }
             }
         }
     }

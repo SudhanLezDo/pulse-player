@@ -28,10 +28,10 @@ import kotlin.math.abs
 
 enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
 enum class Gauge { VOLUME, BRIGHTNESS }
-enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), SUB_LANGUAGE("Subtitle language"), AUDIO("Audio"), SPEED("Speed"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder");
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder");
 
-    /** Pages inside another page slide in from the side. */
-    val deep get() = when (this) { SUB_LANGUAGE -> 2; SUB_STYLE, SUB_SEARCH -> 1; else -> 0 }
+    /** Order of the subtitle tabs, so they slide the right way. */
+    val deep get() = when (this) { SUB_SEARCH -> 2; SUB_STYLE -> 1; else -> 0 }
 }
 
 class PlayerActivity : ComponentActivity(), EngineListener {
@@ -398,15 +398,10 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     // ---- online subtitles
     fun findSubtitles() {
         openPanel(Panel.SUB_SEARCH)
-        if (OnlineSubs.results.isEmpty()) searchSubtitles(OnlineSubs.words)
+        if (OnlineSubs.found.isEmpty()) searchSubtitles(OnlineSubs.words)
     }
-    fun searchSubtitles(words: String) { lifecycleScope.launch { OnlineSubs.loadLanguages(); OnlineSubs.search(uri, words) } }
-    fun chooseSubtitleLanguage() { openPanel(Panel.SUB_LANGUAGE); lifecycleScope.launch { OnlineSubs.loadLanguages() } }
-    fun subtitleLanguage(code: String) {
-        Prefs.subLanguage = code
-        openPanel(Panel.SUB_SEARCH)
-        searchSubtitles(OnlineSubs.words)
-    }
+    fun searchSubtitles(words: String) { lifecycleScope.launch { OnlineSubs.search(uri, words) } }
+    fun chooseTitle(m: TitleMatch) { lifecycleScope.launch { OnlineSubs.choose(uri, m) } }
     fun downloadSubtitle(sub: OnlineSub) {
         val video = uri
         lifecycleScope.launch {
@@ -479,9 +474,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun back() {
         when {
             locked -> toast("Slide to unlock")
-            screen == Screen.PANEL && panel == Panel.SUB_STYLE -> openPanel(Panel.SUBTITLES)
-            screen == Screen.PANEL && panel == Panel.SUB_SEARCH -> openPanel(Panel.SUBTITLES)
-            screen == Screen.PANEL && panel == Panel.SUB_LANGUAGE -> openPanel(Panel.SUB_SEARCH)
+            isTv && screen == Screen.PANEL && (panel == Panel.SUB_STYLE || panel == Panel.SUB_SEARCH) -> openPanel(Panel.SUBTITLES)
             screen == Screen.PANEL && panel == Panel.RESUME -> finish()
             screen == Screen.PANEL -> show(Screen.CONTROLS)
             screen != Screen.HIDDEN -> screen = Screen.HIDDEN

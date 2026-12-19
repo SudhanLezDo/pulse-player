@@ -55,7 +55,7 @@ class MainActivity : ComponentActivity() {
             }
             AppTheme(dark) {
                 val allowed = remember(refresh) { canRead() }
-                LaunchedEffect(allowed) { withContext(Dispatchers.IO) { Fonts.prepare(this@MainActivity); Update.clean(this@MainActivity) } }
+                LaunchedEffect(allowed) { withContext(Dispatchers.IO) { Fonts.prepare(this@MainActivity); Update.clean(this@MainActivity); Thumbs.clean(this@MainActivity) } }
                 if (!allowed) Welcome(::requestAccess) else if (tv) TvHome(refresh) else PhoneHome(refresh)
             }
         }

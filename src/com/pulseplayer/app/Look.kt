@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -182,6 +183,49 @@ class PageFrost(val page: GraphicsLayer, private val back: Color) : FrostSource 
     private fun remembered(r: Float) = effect ?: RenderEffect.createColorFilterEffect(
         ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.7f) }), RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
     ).asComposeRenderEffect().also { effect = it }
+}
+
+/**
+ * The page melts away softly towards the top or bottom of the screen: the blur grows step by step, so there is no line
+ * where it starts. Kept very light on purpose. Without frosted glass (or before Android 12) only the clock gets a plain strip.
+ */
+@Composable
+fun SoftEdge(page: GraphicsLayer, top: Boolean, modifier: Modifier = Modifier) {
+    val ink = Ink
+    val inset = if (top) WindowInsets.statusBars else WindowInsets.navigationBars
+    if (!Prefs.frosted || Build.VERSION.SDK_INT < 31) {
+        if (top) Box(modifier.fillMaxWidth().windowInsetsTopHeight(inset).background(ink.copy(alpha = 0.9f)))
+        return
+    }
+    val density = LocalDensity.current
+    val edge = with(density) { (if (top) inset.getTop(density) else inset.getBottom(density)).toDp() }
+    val blurred = listOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer())
+    val masked = listOf(rememberGraphicsLayer(), rememberGraphicsLayer(), rememberGraphicsLayer())
+    val effects = remember(density) {
+        listOf(2.dp, 5.dp, 11.dp).map { r -> with(density) { r.toPx() }.let { androidx.compose.ui.graphics.BlurEffect(it, it, androidx.compose.ui.graphics.TileMode.Clamp) } }
+    }
+    var at by remember { mutableStateOf(Offset.Zero) }
+    Box(modifier.fillMaxWidth().height(edge + if (top) 22.dp else 78.dp).onGloballyPositioned { at = it.positionInRoot() }.drawBehind {
+        val area = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+        // Each step starts further out and blurs more; 0 = inner side, 1 = edge of the screen
+        fun fade(from: Float, to: Float, most: Float): Brush {
+            val clear = Color.Black.copy(alpha = 0f); val full = Color.Black.copy(alpha = most)
+            return if (top) Brush.verticalGradient(0f to full, 1f - to to full, 1f - from to clear) else Brush.verticalGradient(from to clear, to to full, 1f to full)
+        }
+        for (i in 0..2) {
+            blurred[i].renderEffect = effects[i]
+            blurred[i].record(size = area) { drawRect(ink); translate(-at.x, -at.y) { drawLayer(page) } }
+            masked[i].compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            masked[i].record(size = area) {
+                drawLayer(blurred[i])
+                drawRect(fade(i * 0.22f, 0.45f + i * 0.22f, 1f), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+            }
+            drawLayer(masked[i])
+        }
+        // A breath of the background colour keeps the clock readable
+        val tint = if (top) 0.42f else 0.22f
+        drawRect(if (top) Brush.verticalGradient(listOf(ink.copy(alpha = tint), ink.copy(alpha = 0f))) else Brush.verticalGradient(listOf(ink.copy(alpha = 0f), ink.copy(alpha = tint))))
+    })
 }
 
 /** Marks the page that [PageFrost] blurs. */
@@ -330,6 +374,27 @@ object Thumbs {
     fun ready(path: String): Bitmap? = memory.get(path)
     suspend fun get(ctx: Context, path: String): Bitmap? = memory.get(path) ?: withContext(worker) { load(ctx, path) }?.also { memory.put(path, it) }
 
+    /** Wide films often carry black bars inside the picture. Cut them off, so the film itself fills the card. */
+    private fun trimBars(b: Bitmap): Bitmap {
+        val w = b.width; val h = b.height
+        if (w < 32 || h < 32) return b
+        val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+        fun dark(c: Int) = (c shr 16 and 255) < 26 && (c shr 8 and 255) < 26 && (c and 255) < 26
+        fun row(y: Int): Boolean { var lit = 0; for (x in 0 until w step 3) if (!dark(px[y * w + x])) lit++; return lit * 3 <= w / 50 }
+        fun col(x: Int): Boolean { var lit = 0; for (y in 0 until h step 3) if (!dark(px[y * w + x])) lit++; return lit * 3 <= h / 50 }
+        fun edges(size: Int, empty: (Int) -> Boolean): Int {
+            var a = 0; while (a < size * 2 / 5 && empty(a)) a++
+            var z = 0; while (z < size * 2 / 5 && empty(size - 1 - z)) z++
+            // Real bars are the same on both sides; anything else is just a dark scene
+            return if (a > size / 60 && kotlin.math.abs(a - z) <= size / 25) minOf(a, z) + 2 else 0
+        }
+        val top = edges(h, ::row); val side = edges(w, ::col)
+        return if (top == 0 && side == 0) b else Bitmap.createBitmap(b, side, top, w - 2 * side, h - 2 * top)
+    }
+
+    /** Pictures made by older versions. */
+    fun clean(ctx: Context) { ctx.cacheDir.listFiles { f -> f.name.startsWith("thumb") && !f.name.startsWith("thumb3-") }?.forEach { it.delete() } }
+
     /** Contrast plus some brightness, measured on a tiny copy. */
     private fun liveliness(b: Bitmap): Float {
         val t = Bitmap.createScaledBitmap(b, 16, 9, true)
@@ -337,13 +402,14 @@ object Thumbs {
         val light = px.map { ((it shr 16 and 255) * 3 + (it shr 8 and 255) * 6 + (it and 255)) / 10f }
         val mean = light.average().toFloat()
         val spread = kotlin.math.sqrt(light.map { (it - mean) * (it - mean) }.average()).toFloat()
-        return spread + minOf(mean, 110f) * 0.35f - if (mean > 225) 60 else 0
+        val black = light.count { it < 24 } / 144f // title cards and fades
+        return spread + minOf(mean, 110f) * 0.35f - (if (mean > 225) 60 else 0) - (if (black > 0.55f) 60 else 0)
     }
 
     private fun load(ctx: Context, path: String): Bitmap? {
         if (!path.startsWith("/")) return null
         val src = File(path)
-        val cache = File(ctx.cacheDir, "thumb2-${path.hashCode()}-${src.length()}.jpg")
+        val cache = File(ctx.cacheDir, "thumb3-${path.hashCode()}-${src.length()}.jpg")
         if (cache.exists()) return if (cache.length() == 0L) null else BitmapFactory.decodeFile(cache.path)
         val r = MediaMetadataRetriever()
         val bmp = runCatching {
@@ -351,10 +417,10 @@ object Thumbs {
             val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
             // Episodes often share the same dark opening: look further in until a bright, detailed picture turns up
             var best: Bitmap? = null
-            var bestScore = -1f
-            for (part in if (ms < 60_000) listOf(0.2f) else listOf(0.12f, 0.31f, 0.47f)) {
+            var bestScore = Float.NEGATIVE_INFINITY
+            for (part in if (ms < 20_000) listOf(0.2f) else listOf(0.12f, 0.31f, 0.47f)) {
                 val at = (ms * part).toLong() * 1000
-                val f = (if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640) else r.getFrameAtTime(at)) ?: continue
+                val f = (if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 960, 960) else r.getFrameAtTime(at))?.let { trimBars(it) } ?: continue
                 val score = liveliness(f)
                 if (score > bestScore) { best = f; bestScore = score }
                 if (score > 60) break
@@ -390,6 +456,15 @@ fun Thumb(path: String, modifier: Modifier) {
 }
 
 // ---------------------------------------------------------------- small shared pieces
+
+/** The app's icon and name, the same drawing as the launcher icon. */
+@Composable
+fun Brand(size: Dp, text: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.pop(from = 0.5f).size(size).clip(RoundedCornerShape(size * 0.3f)).background(Color(0xFF24180F)), contentAlignment = Alignment.Center) {
+        Image(painterResource(R.drawable.ic_fg), null, Modifier.requiredSize(size * 1.45f))
+    }
+    Text("Pulse Player", Modifier.padding(start = size * 0.28f), color = Paper, fontSize = text, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.03).em, maxLines = 1)
+}
 
 /** The item may not be laid out in the first frame, and requesting too early throws. */
 suspend fun FocusRequester.requestFocusSafely() {
@@ -482,12 +557,6 @@ fun TouchSlider(value: Float, range: ClosedFloatingPointRange<Float>, modifier: 
 val subtitleColors = listOf("White" to 0xFFFFFFFF, "Yellow" to 0xFFFFE94D, "Green" to 0xFF8CF58C, "Cyan" to 0xFF80E8FF, "Pink" to 0xFFFFB0C8, "Grey" to 0xFFBDBDBD)
 val edgeNames = listOf("None", "Outline", "Shadow")
 val decodingNames = listOf("Automatic", "Power saving", "Plays everything")
-val decodingHelp = listOf(
-    "Best for almost everyone. Uses the video chip and changes the method by itself when a file needs it.",
-    "Always uses the video chip. Saves battery, but some files will not open.",
-    "Opens unusual files and styled subtitles. Uses more battery and may stutter in 4K."
-)
-const val CREDITS = "Built with mpv, FFmpeg and AndroidX Media3. Pulse Player is free software under the GNU GPL 3.0. Source code: github.com/SudhanLezDo/pulse-player"
 
 fun <T> cycle(all: List<T>, now: T, by: Int): T = all[((all.indexOf(now).coerceAtLeast(0)) + by + all.size) % all.size]
 fun delayText(ms: Long) = if (ms == 0L) "None" else "%+.2f s".format(ms / 1000f)
@@ -503,8 +572,3 @@ fun episodeText(n: VideoName): String? = n.episode?.let { e -> if (n.season != n
 fun niceFolder(path: String): String = folderName(path).let { if (it.length > 24) niceName(it) else it }
 fun qualityText(h: Int) = when { h >= 2000 -> "4K"; h >= 1400 -> "1440p"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h > 0 -> "${h}p"; else -> null }
 
-/** Extra facts under an online subtitle. */
-fun subtitleNotes(s: OnlineSub) = listOfNotNull(
-    if (s.exactMatch) "Exact match" else null, if (Prefs.subLanguage == "all") OnlineSubs.languageLabel(s.language) else null,
-    if (s.machineMade) "Machine translated" else null, if (s.hearingImpaired) "With sound descriptions" else null, "${s.downloads} downloads"
-).joinToString(" · ")
