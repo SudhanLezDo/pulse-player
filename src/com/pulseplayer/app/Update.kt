@@ -72,8 +72,14 @@ object Update {
         }
     }
 
+    private fun folder(ctx: Context) = File(ctx.filesDir, "update")
+    /** At start: the installed or abandoned file only takes up space. */
+    fun clean(ctx: Context) { if (!busy) folder(ctx).deleteRecursively() }
+
     private fun download(ctx: Context, info: Info): File {
-        val dir = File(ctx.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
+        // Not the cache folder: Android may empty that at any moment when storage is low
+        val dir = folder(ctx).apply { deleteRecursively(); mkdirs() }
+        if (dir.usableSpace < 120_000_000) throw java.io.IOException("not enough free storage")
         val file = File(dir, "PulsePlayer.apk")
         val digest = MessageDigest.getInstance("SHA-256")
         val c = connect(info.apkUrl)
