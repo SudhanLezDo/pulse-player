@@ -69,7 +69,10 @@ object Prefs {
     // Look
     var sortBy by Pref("sortBy", 1)              // 0 name, 1 date, 2 size, 3 length
     var sortDown by Pref("sortDown", true)
-    var grid by Pref("grid", false)
+    var view by Pref("view", 0)                  // videos: 0 list, 1 grid, 2 large cards
+    var folderView by Pref("folderView", 0)      // the same for folders
+    var columns by Pref("columns", 2)            // in the grid
+    var folderColumns by Pref("folderColumns", 2)
     var showLeft by Pref("showLeft", true)       // time left instead of the length
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)

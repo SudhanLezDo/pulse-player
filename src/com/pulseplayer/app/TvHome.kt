@@ -147,14 +147,14 @@ private fun TvStart(refresh: Int, spot: Spot, light: (Spot) -> Unit, go: (Place)
                 }
             }
             if (d.series.isNotEmpty()) shelf("Series") {
-                items(d.series, key = { it.title }) { s -> TvVideo(s.next.path, s.title, 0f, open = { go(Place.Show(s.title)) }) { light(Spot(s.title, "${s.episodes.size} episodes")) } }
+                items(d.series, key = { it.title }) { s -> TvVideo(s.next.path, s.title, 0f, if (d.recent.isEmpty() && s == d.series.first()) Modifier.focusRequester(first) else Modifier, open = { go(Place.Show(s.title)) }) { light(Spot(s.title, "${s.episodes.size} episodes")) } }
             }
             if (d.movies.isNotEmpty()) shelf("Movies") {
-                items(d.movies, key = { it.path }) { m -> TvVideo(m.path, m.name.title, 0f) { light(Spot(m.name.title, listOfNotNull(m.name.year?.toString(), longTime(m.duration), qualityText(m.height)).joinToString(" · "))) } }
+                items(d.movies, key = { it.path }) { m -> TvVideo(m.path, m.name.title, 0f, if (d.recent.isEmpty() && d.series.isEmpty() && m == d.movies.first()) Modifier.focusRequester(first) else Modifier) { light(Spot(m.name.title, listOfNotNull(m.name.year?.toString(), longTime(m.duration), qualityText(m.height)).joinToString(" · "))) } }
             }
             if (d.videos.isNotEmpty()) shelf("New videos") {
                 items(d.videos.take(30), key = { it.path }) { v ->
-                    val m = if (d.recent.isEmpty() && v == d.videos.first()) Modifier.focusRequester(first) else Modifier
+                    val m = if (d.recent.isEmpty() && d.series.isEmpty() && d.movies.isEmpty() && v == d.videos.first()) Modifier.focusRequester(first) else Modifier
                     TvVideo(v.path, v.title, 0f, m) { light(Spot(v.title, listOfNotNull(formatTime(v.duration), qualityText(v.height), sizeText(v.size)).joinToString(" · "))) }
                 }
             }

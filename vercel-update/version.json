@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "0.3.1",
+  "versionCode": 6,
+  "versionName": "0.3.2",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "d1b11379cc1d29305881454a549ef7403e79332bffd9009fc96db10d693af5b1",
-  "notes": "Online subtitles work without any setup, subtitle tabs, hide folders, remove from Continue watching, full thumbnails, soft blur at the edges, tighter bottom bar, separate seek bar, cleaner settings."
+  "sha256": "d2509d458777a051aa5693c2b98d7c0334cdbac3872c13aa76a8f67a16e7a851",
+  "notes": "Folders and videos as list, grid or large cards, with 2 to 5 columns in the grid, and the bottom bar stays clear of the gesture pill."
 }

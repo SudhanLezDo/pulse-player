@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.togetherWith
@@ -125,12 +126,9 @@ fun PhoneHome(refresh: Int) {
     }
 }
 
-/** Just above the gesture pill; a row of system buttons needs its full height. */
+/** Clear of the gesture pill on every phone. Its area differs a lot, and some phones report hardly any. */
 @Composable
-private fun barGap(): androidx.compose.ui.unit.Dp {
-    val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    return if (inset > 34.dp) inset + 4.dp else maxOf(inset - 4.dp, 10.dp)
-}
+private fun barGap(): androidx.compose.ui.unit.Dp = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 6.dp, 22.dp)
 
 @Composable
 private fun NavItem(t: Tab, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -243,7 +241,7 @@ private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
         item {
             Row(Modifier.fillMaxWidth().padding(20.dp, 22.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (words.isNotBlank()) "${found.size} found" else "All videos", Modifier.weight(1f), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                RoundIcon(if (Prefs.grid) R.drawable.ic_view_list else R.drawable.ic_grid_view, if (Prefs.grid) "Show as list" else "Show as grid") { Prefs.grid = !Prefs.grid }
+                ViewButton(Prefs.view) { Prefs.view = it }
                 RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }
             }
         }
@@ -252,14 +250,19 @@ private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
     }
 }
 
-/** The app's list of videos, as rows or two in a line. */
-private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, folder: Boolean = true) {
-    if (Prefs.grid) items(list.chunked(2), key = { it.first().path }) { pair ->
-        Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 8.dp), Arrangement.spacedBy(14.dp)) {
-            pair.forEach { v -> Tile(v, refresh, Modifier.weight(1f)) }
-            if (pair.size == 1) Spacer(Modifier.weight(1f))
+private fun gridGap(columns: Int) = when (columns) { 2 -> 14.dp; 3 -> 10.dp; else -> 7.dp }
+private fun gridSide(columns: Int) = if (columns == 2) 20.dp else 16.dp
+
+/** The app's list of videos: rows, two in a line, or large cards. The keys differ, so the view change is animated. */
+private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, folder: Boolean = true) = when (Prefs.view) {
+    1 -> items(list.chunked(Prefs.columns), key = { "g${Prefs.columns}" + it.first().path }) { line ->
+        Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(Prefs.columns), gridGap(Prefs.columns) / 2), Arrangement.spacedBy(gridGap(Prefs.columns))) {
+            line.forEach { v -> Tile(v, refresh, Modifier.weight(1f), small = Prefs.columns > 2) }
+            repeat(Prefs.columns - line.size) { Spacer(Modifier.weight(1f)) }
         }
-    } else items(list, key = { it.path }) { v -> Box(Modifier.animateItem(placementSpec = Motion.normal())) { VideoRow(v, refresh, folder) } }
+    }
+    2 -> items(list, key = { "c" + it.path }) { v -> Box(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp)) { Tile(v, refresh, Modifier.fillMaxWidth(), large = true, folder) } }
+    else -> items(list, key = { it.path }) { v -> Box(Modifier.animateItem(placementSpec = Motion.normal())) { VideoRow(v, refresh, folder) } }
 }
 
 @Composable
@@ -329,16 +332,18 @@ private fun VideoRow(v: VideoItem, refresh: Int, folder: Boolean = true) {
 }
 
 @Composable
-private fun Tile(v: VideoItem, refresh: Int, modifier: Modifier) {
+private fun Tile(v: VideoItem, refresh: Int, modifier: Modifier, large: Boolean = false, folder: Boolean = false, small: Boolean = false) {
     val (spot, open) = rememberOpener(v.path)
-    Column(modifier.press(RoundedCornerShape(20.dp), onClick = open)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).then(spot).clip(RoundedCornerShape(20.dp))) {
+    val corner = RoundedCornerShape(if (large) 28.dp else if (small) 14.dp else 20.dp)
+    Column(modifier.press(corner, onClick = open)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (large) 16f / 9 else 16f / 10).then(spot).clip(corner)) {
             Thumb(v.path, Modifier.fillMaxSize())
-            if (v.isNew) Tag("New", Modifier.padding(8.dp), strong = true)
-            if (v.duration > 0 && Resume.get(v.path) == null) Tag(formatTime(v.duration), Modifier.align(Alignment.BottomEnd).padding(7.dp))
+            if (v.isNew) { if (small) Box(Modifier.padding(7.dp).size(9.dp).clip(CircleShape).background(Glow)) else Tag("New", Modifier.padding(if (large) 12.dp else 8.dp), strong = true) }
+            if (v.duration > 0 && Resume.get(v.path) == null && !(small && Prefs.columns > 3)) Tag(formatTime(v.duration), Modifier.align(Alignment.BottomEnd).padding(if (large) 12.dp else if (small) 4.dp else 7.dp))
             Progress(v.path, refresh, Modifier.align(Alignment.BottomCenter))
         }
-        Text(v.title, Modifier.padding(2.dp, 8.dp, 2.dp, 4.dp), color = Paper, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(v.title, Modifier.padding(4.dp, if (large) 11.dp else 8.dp, 4.dp, if (large) 0.dp else 4.dp), color = Paper, fontSize = if (large) 18.sp else if (small) 12.sp else 14.sp, lineHeight = if (large) 22.sp else if (small) 14.sp else 17.sp, fontWeight = if (large) FontWeight.Bold else FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (large) Text(listOfNotNull(qualityText(v.height), if (v.size > 0) sizeText(v.size) else null, if (folder) v.folder else null).joinToString("  ·  "), Modifier.padding(4.dp, 2.dp, 4.dp, 4.dp), color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -388,6 +393,10 @@ private fun EpisodeRow(v: VideoItem, refresh: Int, current: Boolean) {
 
 @Composable private fun RoundIcon(icon: Int, name: String, onClick: () -> Unit) =
     Box(Modifier.size(46.dp).press(CircleShape, name, 0.86f, onClick = onClick), contentAlignment = Alignment.Center) { SwapIcon(icon, name, 24.dp, Paper) }
+/** Shows the next view; each tap changes to it. */
+@Composable private fun ViewButton(now: Int, change: (Int) -> Unit) { val next = (now + 1) % 3; RoundIcon(viewIcons[next], "Show as " + viewNames[next].lowercase()) { change(next) } }
+private val viewNames = listOf("List", "Grid", "Large")
+private val viewIcons = listOf(R.drawable.ic_view_list, R.drawable.ic_grid_view, R.drawable.ic_view_agenda)
 @Composable private fun MenuLine(text: String, icon: Int, onClick: () -> Unit) =
     DropdownMenuItem({ Text(text, color = Paper, fontSize = 16.sp) }, onClick, leadingIcon = { Icon(painterResource(icon), null, Modifier.size(22.dp), tint = AccentText) }, contentPadding = PaddingValues(18.dp, 4.dp, 26.dp, 4.dp))
 
@@ -443,8 +452,27 @@ private fun SortDialog(close: () -> Unit) = Sheet("Sort and view", close) {
     val ways = listOf("Name" to ("A to Z" to "Z to A"), "Date" to ("Oldest" to "Newest"), "Size" to ("Smallest" to "Largest"), "Length" to ("Shortest" to "Longest"))
     androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { ways.forEachIndexed { i, w -> Chip(w.first, Prefs.sortBy == i) { Prefs.sortBy = i; Prefs.sortDown = i != 0 } } }
     ChipRow { Chip(ways[Prefs.sortBy].second.second, Prefs.sortDown) { Prefs.sortDown = true }; Chip(ways[Prefs.sortBy].second.first, !Prefs.sortDown) { Prefs.sortDown = false } }
-    ChipRow { Chip("List", !Prefs.grid) { Prefs.grid = false }; Chip("Grid", Prefs.grid) { Prefs.grid = true } }
+    ViewChoice(Prefs.view, { Prefs.view = it }, Prefs.columns) { Prefs.columns = it }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { close() } }
+}
+
+@Composable
+private fun FolderViewDialog(close: () -> Unit) = Sheet("View", close) {
+    ViewChoice(Prefs.folderView, { Prefs.folderView = it }, Prefs.folderColumns) { Prefs.folderColumns = it }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { close() } }
+}
+
+/** List, grid or large cards, and how many columns the grid has. */
+@Composable
+private fun ColumnScope.ViewChoice(view: Int, setView: (Int) -> Unit, columns: Int, setColumns: (Int) -> Unit) {
+    Text("View", Modifier.padding(top = 10.dp), color = Quiet, fontSize = 13.sp)
+    ChipRow { viewNames.forEachIndexed { i, n -> Chip(n, view == i) { setView(i) } } }
+    AnimatedVisibility(view == 1) {
+        Column {
+            Text("Columns", Modifier.padding(top = 10.dp), color = Quiet, fontSize = 13.sp)
+            ChipRow { (2..5).forEach { n -> Chip("$n", columns == n) { setColumns(n) } } }
+        }
+    }
 }
 
 // ---------------------------------------------------------------- folders
@@ -453,24 +481,63 @@ private fun SortDialog(close: () -> Unit) = Sheet("Sort and view", close) {
 private fun Folders(d: HomeData, open: (File) -> Unit) {
     var ask by remember { mutableStateOf<String?>(null) }
     ask?.let { HideDialog(it) { ask = null } }
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) FolderViewDialog { choosing = false }
     Page {
-    item { Title("Folders", Modifier.padding(20.dp, 8.dp, 20.dp, 10.dp)) }
-    itemsIndexed(d.folders, key = { _, f -> f.first }) { i, (dir, videos) ->
-        Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i).fillMaxWidth().press(onHold = { ask = dir }) { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(96.dp, 70.dp)) { // a small stack of the newest pictures
-                if (videos.size > 1) Thumb(videos[1].path, Modifier.align(Alignment.TopCenter).size(80.dp, 52.dp).clip(RoundedCornerShape(14.dp)))
-                Thumb(videos[0].path, Modifier.align(Alignment.BottomCenter).size(96.dp, 60.dp).clip(RoundedCornerShape(16.dp)))
+    item {
+        Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 8.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Title("Folders", Modifier.weight(1f))
+            ViewButton(Prefs.folderView) { Prefs.folderView = it }
+            RoundIcon(R.drawable.ic_tune, "View and columns") { choosing = true }
+        }
+    }
+    when (Prefs.folderView) {
+        1 -> items(d.folders.chunked(Prefs.folderColumns), key = { "g${Prefs.folderColumns}" + it.first().first }) { line ->
+            Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(Prefs.folderColumns), gridGap(Prefs.folderColumns) / 2), Arrangement.spacedBy(gridGap(Prefs.folderColumns))) {
+                line.forEach { (dir, videos) -> FolderTile(dir, videos, Modifier.weight(1f), false, { ask = dir }, Prefs.folderColumns > 2) { open(File(dir)) } }
+                repeat(Prefs.folderColumns - line.size) { Spacer(Modifier.weight(1f)) }
             }
-            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text(niceFolder(dir), color = Paper, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(listOf(if (videos.size == 1) "1 video" else "${videos.size} videos", sizeText(videos.sumOf { it.size }), longTime(videos.sumOf { it.duration })).joinToString("  ·  "), Modifier.padding(top = 2.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
+        }
+        2 -> items(d.folders, key = { "c" + it.first }) { (dir, videos) ->
+            Box(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp)) { FolderTile(dir, videos, Modifier.fillMaxWidth(), true, { ask = dir }) { open(File(dir)) } }
+        }
+        else -> itemsIndexed(d.folders, key = { _, f -> f.first }) { i, (dir, videos) ->
+            Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i).fillMaxWidth().press(onHold = { ask = dir }) { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(96.dp, 70.dp)) { // a small stack of the newest pictures
+                    if (videos.size > 1) Thumb(videos[1].path, Modifier.align(Alignment.TopCenter).size(80.dp, 52.dp).clip(RoundedCornerShape(14.dp)))
+                    Thumb(videos[0].path, Modifier.align(Alignment.BottomCenter).size(96.dp, 60.dp).clip(RoundedCornerShape(16.dp)))
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                    Text(niceFolder(dir), color = Paper, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(folderFacts(videos), Modifier.padding(top = 2.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
+                }
+                val fresh = videos.count { it.isNew }
+                if (fresh > 0) Tag("$fresh new", strong = true)
             }
-            val fresh = videos.count { it.isNew }
-            if (fresh > 0) Tag("$fresh new", strong = true)
         }
     }
     item { Section("Browse storage") }
     items(d.volumes) { v -> FileRow(v.name, if (v.removable) R.drawable.ic_usb else R.drawable.ic_hard_drive) { open(File(v.path)) } }
+    }
+}
+
+private fun folderFacts(videos: List<VideoItem>) = listOf(if (videos.size == 1) "1 video" else "${videos.size} videos", sizeText(videos.sumOf { it.size }), longTime(videos.sumOf { it.duration })).joinToString("  ·  ")
+
+/** A folder as a card; the large one shows up to three of its videos. */
+@Composable
+private fun FolderTile(dir: String, videos: List<VideoItem>, modifier: Modifier, large: Boolean, hold: () -> Unit, small: Boolean = false, open: () -> Unit) {
+    val corner = RoundedCornerShape(if (large) 28.dp else if (small) 14.dp else 20.dp)
+    Column(modifier.press(corner, onHold = hold, onClick = open)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (large) 16f / 9 else 16f / 11).clip(corner)) {
+            if (large && videos.size > 2) Row(Modifier.fillMaxSize(), Arrangement.spacedBy(3.dp)) {
+                Thumb(videos[0].path, Modifier.weight(2f).fillMaxHeight())
+                Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(3.dp)) { Thumb(videos[1].path, Modifier.weight(1f).fillMaxWidth()); Thumb(videos[2].path, Modifier.weight(1f).fillMaxWidth()) }
+            } else Thumb(videos[0].path, Modifier.fillMaxSize())
+            val fresh = videos.count { it.isNew }
+            if (fresh > 0) Tag(if (small) "$fresh" else "$fresh new", Modifier.padding(if (large) 12.dp else if (small) 5.dp else 8.dp), strong = true)
+        }
+        Text(niceFolder(dir), Modifier.padding(4.dp, if (large) 11.dp else 8.dp, 4.dp, 0.dp), color = Paper, fontSize = if (large) 18.sp else if (small) 12.sp else 14.sp, lineHeight = if (large) 22.sp else if (small) 14.sp else 17.sp, fontWeight = if (large) FontWeight.Bold else FontWeight.SemiBold, maxLines = if (large || small) 2 else 1, overflow = TextOverflow.Ellipsis)
+        Text(if (large) folderFacts(videos) else if (videos.size == 1) "1 video" else "${videos.size} videos", Modifier.padding(4.dp, 2.dp, 4.dp, 4.dp), color = Quiet, fontSize = if (large) 13.sp else if (small) 11.sp else 12.sp, maxLines = 1)
     }
 }
 
@@ -516,7 +583,7 @@ private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, 
         Library.sort(all.orEmpty().filter { !it.isDir }.map { e -> d.byPath[e.file.path] ?: VideoItem(e.file.path, niceName(e.file.nameWithoutExtension), 0, e.file.length(), 0, e.file.lastModified() / 1000) })
     }
     Page {
-        item { Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { BackTitle(niceFolder(dir.path), back) }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }; Spacer(Modifier.width(8.dp)) } }
+        item { Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { BackTitle(niceFolder(dir.path), back) }; ViewButton(Prefs.view) { Prefs.view = it }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }; Spacer(Modifier.width(8.dp)) } }
         if (all == null) return@Page
         if (all.isEmpty()) item { Text("No videos in this folder.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
         items(all.filter { it.isDir && !Prefs.isHidden(it.file.path) }, key = { it.file.path }) { e -> FileRow(e.file.name, R.drawable.ic_folder, { ask = e.file.path }) { open(e.file) } }
