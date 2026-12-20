@@ -1,7 +1,7 @@
 {
-  "versionCode": 10,
-  "versionName": "0.3.6",
+  "versionCode": 11,
+  "versionName": "0.3.7",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "8d772defd50882ddd72ecc00c9b0bf816a43c3eb02b7064350216c4acf269087",
-  "notes": "Background play, Sound only and Android Auto are removed. Leaving the player pauses the video."
+  "sha256": "63ee5d15cd7a970de94e493fd64338f504cf2c75711649eeb39e12609bc97032",
+  "notes": "Hold any video to rename, share or delete it. The whole picture is the normal size. Softer volume swipe that stops at 100%. The subtitle frame follows every line and shows size and height."
 }

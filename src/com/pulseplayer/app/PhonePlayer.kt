@@ -88,16 +88,7 @@ fun PhonePlayer(p: PlayerActivity) {
                 AnimatedVisibility(on, Modifier.align(if (kind == Gauge.VOLUME) Alignment.CenterEnd else Alignment.CenterStart).safeArea().padding(22.dp), enter = Motion.popIn(0.6f), exit = Motion.popOut()) { GaugeBar(kind, v) }
             }
             AnimatedVisibility(p.editing, enter = Motion.popIn(0.92f), exit = fadeOut(Motion.quickFade())) {
-                Box(Modifier.fillMaxSize()) {
-                    val r = remember(Prefs.subPosition, Prefs.subSize, wide) { p.subtitleArea() }
-                    val d = androidx.compose.ui.platform.LocalDensity.current
-                    with(d) {
-                        Box(Modifier.offset(r.left.toDp(), r.top.toDp()).size(r.width().toDp(), r.height().toDp()).border(2.dp, Glow, RoundedCornerShape(16.dp)).background(Color(0x1FFFB877), RoundedCornerShape(16.dp)))
-                        Box(Modifier.offset(r.left.toDp(), (r.top.toDp() - 40.dp).coerceAtLeast(0.dp)).width(r.width().toDp()), contentAlignment = Alignment.Center) {
-                            Box(Modifier.clip(CircleShape).background(Glow).padding(14.dp, 5.dp)) { Rolling("${Prefs.subSize}%", Prefs.subSize.toFloat(), OnGlow, 14.sp) }
-                        }
-                    }
-                }
+                SubtitleFrame(p)
             }
             AnimatedVisibility(p.pinching, Modifier.align(Alignment.Center), enter = Motion.popIn(), exit = Motion.popOut()) {
                 Box(Modifier.pane(CircleShape).padding(horizontal = 24.dp, vertical = 10.dp)) { Rolling("${p.zoom.percent.roundToInt()}%", p.zoom.percent, Color.White, 28.sp) }
@@ -247,6 +238,30 @@ private fun act(p: PlayerActivity, c: Control) = when (c) {
 private fun ControlButton(p: PlayerActivity, c: Control, round: Boolean) {
     if (!usable(p, c)) return
     if (round) Round { Tap(c.icon, c.label, size = 19.dp) { act(p, c) } } else Tap(c.icon, c.label) { act(p, c) }
+}
+
+/** The frame around a held subtitle. It follows the line that is spoken, and says how big and how high the text is. */
+@Composable
+private fun SubtitleFrame(p: PlayerActivity) {
+    LaunchedEffect(Unit) { while (true) { p.readSubtitle(); kotlinx.coroutines.delay(60) } }
+    val r = p.subtitleArea()
+    // Place follows the finger at once; only a change of text is animated
+    val w by animateFloatAsState(r.width(), Motion.quick(), label = "width")
+    val h by animateFloatAsState(r.height(), Motion.quick(), label = "height")
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val d = androidx.compose.ui.platform.LocalDensity.current
+        with(d) {
+            val top = r.bottom - h
+            val label = 34.dp.toPx(); val gap = 10.dp.toPx()
+            Box(Modifier.offset((r.centerX() - w / 2).toDp(), top.toDp()).size(w.toDp(), h.toDp()).border(2.dp, Glow, RoundedCornerShape(16.dp)).background(Color(0x1FFFB877), RoundedCornerShape(16.dp)))
+            Row(Modifier.align(Alignment.TopCenter).offset(y = (if (top > label + gap * 2) top - label - gap else r.bottom + gap).toDp()), Arrangement.spacedBy(8.dp)) {
+                Amount("Size", Prefs.subSize); Amount("Height", Prefs.subPosition)
+            }
+        }
+    }
+}
+@Composable private fun Amount(name: String, v: Int) = Row(Modifier.height(34.dp).clip(CircleShape).background(Glow).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, Modifier.padding(end = 6.dp), color = OnGlow, fontSize = 14.sp, fontWeight = FontWeight.Medium); Rolling("$v%", v.toFloat(), OnGlow, 14.sp)
 }
 
 @Composable private fun Round(content: @Composable () -> Unit) = Box(Modifier.pane(CircleShape)) { content() }
@@ -433,6 +448,7 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
 /**
  * Tap: controls. Hold: double speed, or on a subtitle: select it, then drag moves and two fingers resize it. Double tap: skip at the sides, pause in the middle. Two fingers: zoom, always from the centre.
  * One finger: sideways seeks with a live picture, up / down is brightness (left half) or volume (right half).
+ * Volume stops at 100 %; only a new swipe that starts there goes on to 200 %.
  */
 private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
     .pointerInput("taps") {
@@ -462,6 +478,9 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
             val from = p.position
             val right = down.position.x > size.width / 2f
             val level = if (right) p.volume else p.brightness
+            var grip = down.position // where the swipe was recognised: it starts from zero there, without a jump
+            val most = if (level >= 100) 200 else 100; var stopped = false
+            val span = minOf(size.height.toFloat(), size.width * 1.3f)
             try {
                 while (true) {
                     // Holding still starts double speed. Start and end live in this one place, so it can never get stuck.
@@ -484,11 +503,15 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
                         ev.changes.forEach { it.consume() }
                     } else if (!p.pinching && !p.holding && usable) {
                         val d = fingers[0].position - down.position
-                        if (axis == 0 && d.getDistance() > viewConfiguration.touchSlop * 1.5f) axis = if (abs(d.x) > abs(d.y)) 1 else 2
+                        if (axis == 0 && d.getDistance() > viewConfiguration.touchSlop * 1.5f) { axis = if (abs(d.x) > abs(d.y)) 1 else 2; grip = fingers[0].position }
                         if (axis == 1 && p.duration > 0) p.scrubTo(from + (d.x / size.width * minOf(90_000L, p.duration)).toLong()) // across the screen = 90 s
                         if (axis == 2) {
-                            val by = -d.y / size.height
-                            if (right) p.changeVolume(level + (by * 220).roundToInt()) else p.changeBrightness(level + (by * 130).roundToInt())
+                            val by = (grip.y - fingers[0].position.y) / span
+                            if (right) {
+                                val v = level + (by * 115).roundToInt()
+                                if (most == 100 && v >= 100 && !stopped) { stopped = true; p.buzz() } else if (v < 97) stopped = false
+                                p.changeVolume(v.coerceAtMost(most))
+                            } else p.changeBrightness(level + (by * 130).roundToInt())
                         }
                         if (axis != 0) ev.changes.forEach { it.consume() }
                     }

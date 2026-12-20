@@ -71,7 +71,7 @@ object Layout {
     fun reset() { Prefs.buttons = "" }
 }
 
-/** A small model of the player. Buttons are dragged between the corners and the menu; a tap moves one in or out of the menu. */
+/** A small model of the player. Buttons are dragged between the corners and the menu; the cross takes one out of the player, a tap in the menu puts one in. */
 @Composable
 fun ButtonEditor(modifier: Modifier = Modifier) {
     val touch = LocalHapticFeedback.current
@@ -95,29 +95,36 @@ fun ButtonEditor(modifier: Modifier = Modifier) {
     }
 
     @Composable
-    fun Piece(c: Control, label: Boolean) {
+    fun Piece(c: Control, inMenu: Boolean) {
         val size by animateFloatAsState(if (held == c) 0.8f else 1f, Motion.quick(), label = "piece")
-        Row(
-            Modifier.onGloballyPositioned { places[c] = it.boundsInRoot() }.graphicsLayer { scaleX = size; scaleY = size }.alpha(if (held == c) 0.25f else 1f)
-                .clip(CircleShape).background(Color(0x33FFFFFF))
-                .pointerInput(c) {
-                    detectTapGestures {
-                        val inMenu = c in Layout.of(Zone.MENU)
-                        full = if (inMenu) listOf(Zone.RIGHT, Zone.LEFT, Zone.TOP).none { z -> Layout.move(c, z, 99) } else { Layout.move(c, Zone.MENU, 0); false }
-                        touch.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        Box(Modifier.graphicsLayer { scaleX = size; scaleY = size }.alpha(if (held == c) 0.25f else 1f)) {
+            Row(
+                Modifier.onGloballyPositioned { places[c] = it.boundsInRoot() }.clip(CircleShape).background(Color(0x33FFFFFF))
+                    .pointerInput(c, inMenu) {
+                        // A tap adds a button from the menu. In the player a tap does nothing; only the cross takes a button away.
+                        if (inMenu) detectTapGestures { full = listOf(Zone.RIGHT, Zone.LEFT, Zone.TOP).none { z -> Layout.move(c, z, 99) }; touch.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                     }
+                    .pointerInput(c) {
+                        detectDragGestures(
+                            onDragStart = { o -> held = c; full = false; finger = (places[c]?.topLeft ?: Offset.Zero) + o; touch.performHapticFeedback(HapticFeedbackType.LongPress) },
+                            onDragEnd = { target()?.let { (z, at) -> full = !Layout.move(c, z, at) }; held = null; touch.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                            onDragCancel = { held = null }
+                        ) { change, by -> change.consume(); finger += by }
+                    }.padding(horizontal = if (inMenu) 14.dp else 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(painterResource(c.icon), c.label, Modifier.size(20.dp), tint = Color.White)
+                if (inMenu) {
+                    Text(c.label, Modifier.padding(start = 8.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(painterResource(R.drawable.ic_close), null, Modifier.padding(start = 8.dp).size(16.dp).graphicsLayer { rotationZ = 45f }, tint = Glow)
                 }
-                .pointerInput(c) {
-                    detectDragGestures(
-                        onDragStart = { o -> held = c; full = false; finger = (places[c]?.topLeft ?: Offset.Zero) + o; touch.performHapticFeedback(HapticFeedbackType.LongPress) },
-                        onDragEnd = { target()?.let { (z, at) -> full = !Layout.move(c, z, at) }; held = null; touch.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                        onDragCancel = { held = null }
-                    ) { change, by -> change.consume(); finger += by }
-                }.padding(horizontal = if (label) 14.dp else 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(painterResource(c.icon), c.label, Modifier.size(20.dp), tint = Color.White)
-            if (label) Text(c.label, Modifier.padding(start = 8.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            // The touch area is larger than the mark, but leaves most of the button free for dragging
+            if (!inMenu && held != c) Box(
+                Modifier.align(Alignment.TopEnd).offset(9.dp, (-9).dp).size(28.dp).pointerInput(c) {
+                    detectTapGestures { full = false; Layout.move(c, Zone.MENU, 0); touch.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                }, contentAlignment = Alignment.Center
+            ) { Icon(painterResource(R.drawable.ic_close), "Remove " + c.label, Modifier.pop().size(18.dp).clip(CircleShape).background(Color.White).padding(3.dp), tint = Color.Black) }
         }
     }
     val goal = target()?.first
@@ -131,13 +138,13 @@ fun ButtonEditor(modifier: Modifier = Modifier) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_arrow_back), null, Modifier.size(20.dp), tint = Color(0x80FFFFFF))
                     Text("Title", Modifier.weight(1f).padding(start = 10.dp), color = Color(0x80FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(Modifier.zone(Zone.TOP).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(6.dp, Alignment.End)) { now.getValue(Zone.TOP).forEach { key(it) { Piece(it, false) } } }
+                    Row(Modifier.zone(Zone.TOP).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp, Alignment.End)) { now.getValue(Zone.TOP).forEach { key(it) { Piece(it, false) } } }
                     Icon(painterResource(R.drawable.ic_more_vert), null, Modifier.padding(start = 6.dp).size(20.dp), tint = Color(0x80FFFFFF))
                 }
                 Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 26.dp).size(40.dp), tint = Color(0x80FFFFFF))
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Row(Modifier.zone(Zone.LEFT).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(6.dp)) { now.getValue(Zone.LEFT).forEach { key(it) { Piece(it, false) } } }
-                    Row(Modifier.zone(Zone.RIGHT).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(6.dp, Alignment.End)) { now.getValue(Zone.RIGHT).forEach { key(it) { Piece(it, false) } } }
+                    Row(Modifier.zone(Zone.LEFT).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp)) { now.getValue(Zone.LEFT).forEach { key(it) { Piece(it, false) } } }
+                    Row(Modifier.zone(Zone.RIGHT).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp, Alignment.End)) { now.getValue(Zone.RIGHT).forEach { key(it) { Piece(it, false) } } }
                 }
                 Box(Modifier.padding(top = 10.dp, bottom = 4.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0x40FFFFFF))) { Box(Modifier.fillMaxWidth(0.35f).fillMaxHeight().background(Glow)) }
             }

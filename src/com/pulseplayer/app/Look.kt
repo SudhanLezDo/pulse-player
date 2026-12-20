@@ -451,10 +451,12 @@ object Thumbs {
         return spread + minOf(mean, 110f) * 0.35f - (if (mean > 225) 60 else 0) - (if (black > 0.55f) 60 else 0)
     }
 
+    fun cacheFile(ctx: Context, path: String, size: Long) = File(ctx.cacheDir, "thumb3-${path.hashCode()}-$size.jpg")
+
     private fun load(ctx: Context, path: String): Bitmap? {
         if (!path.startsWith("/")) return null
         val src = File(path)
-        val cache = File(ctx.cacheDir, "thumb3-${path.hashCode()}-${src.length()}.jpg")
+        val cache = cacheFile(ctx, path, src.length())
         if (cache.exists()) return if (cache.length() == 0L) null else BitmapFactory.decodeFile(cache.path)
         val r = MediaMetadataRetriever()
         val bmp = runCatching {

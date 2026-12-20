@@ -10,7 +10,10 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - User's rules: the picture always stays centred (no panning); no engine names such as ExoPlayer or mpv in the interface (credits only); small, simple controls; transparent navigation bar; plain black or white background by theme, no gradients; settings without explanatory second lines; the player's seek bar stands alone, not in one panel with the buttons; speed lives in More.
 - `OnlineSubs.kt`: keyless subtitle search: title via Stremio's Cinemeta, subtitles via its OpenSubtitles v3 add-on (community service, can change). Saves `<video>.<lang>.srt` beside the video; falls back to app storage when the folder is read-only.
 - `FilmInfo.kt`: IMDb rating, year, story and episode names from Cinemeta (free, no key), cached a month, switch in the settings. IMDb's own API is paid.
-- Picture size: fill is the default on phones (whole picture when held upright); the phone player has a Picture size button and no zoom button (pinch).
+- Picture size: the whole picture is the default everywhere; the phone player has a Picture size button and no zoom button (pinch).
+- `VideoFiles.kt`: rename / share / delete after holding a video (`VideoMenu` in `PhoneHome.kt`); subtitles and everything remembered about the video move along.
+- `Sheet` in `PhoneHome.kt` is the only popup: full-size window, only the card moves. Never animate the size of a dialog window, and close it with the function its content receives.
+- Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.
 - `Buttons.kt`: places of the phone player's buttons (`Layout`) and the drag and drop editor in the settings. New player buttons go into `Control`.

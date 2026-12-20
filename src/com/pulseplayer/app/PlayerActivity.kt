@@ -292,7 +292,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     // ---- picture
     private var bars = Bars()
     /** The size in use, also when it was not chosen by hand. */
-    var shape by mutableStateOf(AspectMode.CROP); private set
+    var shape by mutableStateOf(AspectMode.FIT); private set
     private fun base(): Pair<Float, Float>? {
         val vw = root.width.toFloat(); val vh = root.height.toFloat()
         if (videoW <= 0 || videoH <= 0 || vw <= 0 || vh <= 0) return null
@@ -302,8 +302,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         val a = (videoW * sx) / (videoH * sy)
         fun whole(film: Pair<Float, Float>) = film.first / sx to film.second / sy
         fun cover() = if (vw / vh > a) vw to vw / a else vh * a to vh
-        val lost = 1 - minOf(a, vw / vh) / maxOf(a, vw / vh) // share that is cut off when the screen is filled
-        val mode = if (zoom.mode == AspectMode.AUTO) (if (if (isTv) lost <= 0.13f else (vw > vh) == (a > 1f)) AspectMode.CROP else AspectMode.FIT) else zoom.mode
+        val mode = if (zoom.mode == AspectMode.AUTO) AspectMode.FIT else zoom.mode
         shape = mode
         return when (mode) {
             AspectMode.CROP -> whole(cover())
@@ -335,20 +334,27 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     // ---- the subtitle can be held, then moved and resized with the fingers
     var editing by mutableStateOf(false); private set
-    private var subLines = 1
-    /** Where the subtitle is, in pixels of the screen. A little larger than the text, so it is easy to hit. */
+    private var subText by mutableStateOf("")
+    /** Takes over the line on the screen. In a pause of the dialogue the last one counts. */
+    fun readSubtitle(): Boolean { val t = engine?.subtitleText.orEmpty(); if (t.isNotBlank()) subText = t; return t.isNotBlank() }
+    /** Where the subtitle is, in pixels of the screen: measured like the player draws it, so long lines that wrap count too. */
     fun subtitleArea(): android.graphics.RectF {
         val w = root.width.toFloat(); val h = root.height.toFloat()
-        val line = minOf(w, h) * 0.0533f * Prefs.subSize / 100f * 1.3f
-        val low = h * (1 - Prefs.subPosition / 100f) + line * 0.25f
-        return android.graphics.RectF(w * 0.14f, low - line * (subLines + 0.5f), w * 0.86f, low)
+        val ink = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        ink.textSize = minOf(w, h) * 0.0533f * Prefs.subSize / 100f
+        ink.typeface = Fonts.typeface(Prefs.subFont, Prefs.subBold)
+        val text = android.text.StaticLayout.Builder.obtain(subText, 0, subText.length, ink, (w - ink.textSize * 0.25f).toInt().coerceAtLeast(1)).build()
+        val wide = (0 until text.lineCount).maxOfOrNull { text.getLineWidth(it) } ?: 0f
+        val side = ink.textSize * 0.6f; val air = ink.textSize * 0.3f
+        val half = (wide / 2 + side).coerceIn(minOf(w, h) * 0.12f, w / 2)
+        val low = h * (1 - Prefs.subPosition / 100f)
+        return android.graphics.RectF(w / 2 - half, low - text.height - air, w / 2 + half, low + air)
     }
     fun onSubtitle(x: Float, y: Float): Boolean {
-        val lines = engine?.subtitleLines ?: 0
-        if (editing) { if (lines > 0) subLines = lines; return subtitleArea().contains(x, y) }
-        if (lines == 0 || screen != Screen.HIDDEN) return false
-        subLines = lines
-        return subtitleArea().contains(x, y)
+        val there = readSubtitle()
+        if (!editing && (!there || screen != Screen.HIDDEN)) return false
+        val room = 22 * resources.displayMetrics.density // easier to hit than to see
+        return subtitleArea().apply { inset(-room, -room) }.contains(x, y)
     }
     fun editSubtitle(on: Boolean) { if (editing == on) return; editing = on; engine?.keepSubtitle(on); if (on) { screen = Screen.HIDDEN; buzz() } }
     fun moveSubtitle(percent: Int) { val v = percent.coerceIn(0, 85); if (v != Prefs.subPosition) { Prefs.subPosition = v; subtitleStyleChanged() } }

@@ -124,7 +124,8 @@ object Resume {
     fun forget(path: String) = sp.edit().remove(path).apply()
 
     /** Changes when the list was edited, so the home screen redraws. */
-    var edits by mutableStateOf(0); private set
+    var edits by androidx.compose.runtime.mutableIntStateOf(0); private set
+    fun changed() { android.os.Handler(android.os.Looper.getMainLooper()).post { edits++ } }
     /** Takes a video off "Continue watching" but keeps its place. Time 0 = not listed; playing it again sets a new time. */
     fun unlist(path: String) {
         val r = get(path) ?: return
@@ -139,7 +140,7 @@ object Resume {
 }
 
 enum class AspectMode(val label: String) {
-    /** Nothing chosen yet: fill the screen. Only when picture and screen lie across each other, or on a TV when much would be lost, the whole picture. */
+    /** Nothing chosen yet: the whole picture. */
     AUTO(""),
     FIT("Whole picture"), CROP("Fill screen"), STRETCH("Stretch"), ORIGINAL("Original size"),
     R16_9("16:9"), R4_3("4:3"), R21_9("21:9");

@@ -71,8 +71,8 @@ interface Engine {
     fun setAudioDelay(ms: Long)
     fun select(type: TrackType, id: String?)
     fun applySubtitleStyle()
-    /** Lines of subtitle on the screen now, 0 = none. */
-    val subtitleLines: Int
+    /** The subtitle on the screen now, empty = none. */
+    val subtitleText: String
     /** While on, the last line stays visible through pauses in the dialogue, so there is something to look at while moving it. */
     fun keepSubtitle(on: Boolean) {}
     /** Keeps subtitles at least this far (share of the height) from the bottom, so controls never cover them. */
@@ -130,7 +130,7 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
                 real = g.cues
                 if (keep && g.cues.isEmpty()) return
                 subs.setCues(g.cues)
-                subtitleLines = g.cues.sumOf { c -> c.text?.count { it == '\n' }?.plus(1) ?: 0 }
+                subtitleText = textOf(g.cues)
             }
             override fun onAudioSessionIdChanged(id: Int) { enhancer?.release(); enhancer = null; setBoost(boost) }
             override fun onPlayerError(e: PlaybackException) = fail(e.errorCodeName)
@@ -234,10 +234,11 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
     }
 
     private var lift = 0f
-    override var subtitleLines = 0; private set
+    override var subtitleText = ""; private set
+    private fun textOf(cues: List<androidx.media3.common.text.Cue>) = cues.mapNotNull { it.text?.toString()?.trim() }.joinToString("\n")
     private var keep = false
     private var real: List<androidx.media3.common.text.Cue> = emptyList()
-    override fun keepSubtitle(on: Boolean) { keep = on; if (!on) { subs.setCues(real); if (real.isEmpty()) subtitleLines = 0 } }
+    override fun keepSubtitle(on: Boolean) { keep = on; if (!on) { subs.setCues(real); subtitleText = textOf(real) } }
     override fun applySubtitleStyle() { styleSubtitles(subs); liftSubtitles(lift) }
     override fun liftSubtitles(share: Float) { lift = share; subs.setBottomPaddingFraction(maxOf(share, Prefs.subPosition / 100f)) }
 
@@ -315,7 +316,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     override var playing = true; private set
     override var buffering = true; private set
     override var settled = true; private set
-    override val subtitleLines get() = (mpv.getPropertyString("sub-text") ?: "").trim().let { t -> if (t.isEmpty()) 0 else t.count { it == '\n' } + 1 }
+    override val subtitleText get() = (mpv.getPropertyString("sub-text") ?: "").trim()
     override var tracks: List<Track> = emptyList(); private set
 
     init {
