@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
 enum class Gauge { VOLUME, BRIGHTNESS }
-enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder");
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details");
 
     /** Order of the subtitle tabs, so they slide the right way. */
     val deep get() = when (this) { SUB_SEARCH -> 2; SUB_STYLE -> 1; else -> 0 }
@@ -558,6 +558,18 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun seekStep(repeat: Int): Long = Prefs.seekStep * 1000L * when { repeat < 8 -> 1; repeat < 20 -> 3; else -> 6 }
 
     fun show(s: Screen) { screen = s; wake() }
+    /** On top of the player: the video waits, and Back returns to it. */
+    fun openSettings() { screen = Screen.HIDDEN; startActivity(Intent(this, MainActivity::class.java).putExtra("settings", true)) }
+    /** Read once per video, for the TV panel. */
+    var info by mutableStateOf<List<Facet>?>(null); private set
+    private var infoOf = ""
+    fun openInfo() {
+        openPanel(Panel.INFO)
+        val path = uri
+        if (infoOf == path) return
+        infoOf = path; info = null
+        lifecycleScope.launch { val d = Details.read(this@PlayerActivity, path); if (uri == path) info = d }
+    }
     fun openPanel(p: Panel) { panel = p; show(Screen.PANEL) }
     fun wake() { root.removeCallbacks(hide); root.postDelayed(hide, 4000) }
     fun toast(text: String) { message = text; root.removeCallbacks(clearMessage); root.postDelayed(clearMessage, 2500) }
@@ -651,6 +663,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         super.onStart()
         inFront = true
         ShowStore.enter(uri)
+        engine?.applySubtitleStyle()
         if (engine != null) { root.removeCallbacks(tick); root.post(tick) }
         if (resumeOnReturn) engine?.setPlaying(true)
         resumeOnReturn = false

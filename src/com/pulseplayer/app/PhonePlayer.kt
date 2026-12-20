@@ -286,6 +286,7 @@ private fun act(p: PlayerActivity, c: Control) = when (c) {
     Control.QUEUE -> p.openPanel(Panel.QUEUE)
     Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
     Control.SUB_STYLE -> p.openPanel(Panel.SUB_STYLE)
+    Control.INFO -> p.openPanel(Panel.INFO)
     Control.SOUND -> p.openPanel(Panel.AUDIO)
     Control.LOCK -> p.lock(true)
     Control.ROTATE -> p.rotate()
@@ -434,6 +435,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     }
                 }
             }
+            Panel.INFO -> item { DetailsList(p.uri, Color.White, Color(0xB3FFFFFF)) }
             Panel.MORE -> item {
                 // Buttons that were moved out of the player; speed and sleep timer are below anyway
                 val rest = Layout.of(Zone.MENU).filter { it != Control.SPEED && it != Control.SLEEP && usable(p, it) }

@@ -70,6 +70,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
+    implementation("androidx.media3:media3-inspector:$media3") // media details
     // Do not add another FFmpeg-based library: its libavcodec.so would clash with this one.
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
     implementation("androidx.core:core:1.17.0")

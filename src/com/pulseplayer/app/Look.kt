@@ -287,8 +287,34 @@ class VideoFrost : FrostSource {
         if (visible && Prefs.frosted) main.post(copy)
     }
 
+    /** On the worker. [size] of the picture, [around] = of the screen. */
+    private fun finish(bmp: Bitmap, size: Size, around: Size) {
+        // The whole screen in miniature: black, the video in the middle, then blurred, so the video's edge is soft too
+        val mini = Bitmap.createBitmap(64, (64 * around.height / around.width).toInt().coerceIn(8, 150), Bitmap.Config.ARGB_8888)
+        val k = 64 / around.width
+        val w = size.width * k; val h = size.height * k
+        android.graphics.Canvas(mini).apply {
+            drawColor(android.graphics.Color.BLACK)
+            val x = (mini.width - w) / 2; val y = (mini.height - h) / 2
+            drawBitmap(bmp, null, android.graphics.RectF(x, y, x + w, y + h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        }
+        soften(mini)
+        val done = mini.asImageBitmap()
+        main.post { if (engine != null) { screen = around; show(done) } }
+    }
+
     private val copy = object : Runnable {
         override fun run() {
+            val drawn = engine?.texture
+            if (drawn != null) {
+                val host = drawn.parent as? android.view.View ?: return
+                if (!drawn.isAvailable || drawn.width < 2) { main.postDelayed(this, 200); return }
+                val size = Size(drawn.width.toFloat(), drawn.height.toFloat()); val around = Size(host.width.toFloat(), host.height.toFloat())
+                val bmp = runCatching { drawn.getBitmap(64, (64 * drawn.height / drawn.width).coerceIn(8, 128)) }.getOrNull()
+                if (bmp != null) worker.post { finish(bmp, size, around) }
+                if (every > 0) main.postDelayed(this, every)
+                return
+            }
             val s = engine?.surface ?: return
             val host = s.parent as? android.view.View ?: return
             if (s.width < 2 || s.height < 2 || s.holder.surface?.isValid != true) { main.postDelayed(this, 200); return }
@@ -298,18 +324,7 @@ class VideoFrost : FrostSource {
             runCatching {
                 PixelCopy.request(s, bmp, { result ->
                     if (result != PixelCopy.SUCCESS) return@request
-                    // The whole screen in miniature: black, the video in the middle, then blurred, so the video's edge is soft too
-                    val mini = Bitmap.createBitmap(64, (64 * around.height / around.width).toInt().coerceIn(8, 150), Bitmap.Config.ARGB_8888)
-                    val k = 64 / around.width
-                    val w = size.width * k; val h = size.height * k
-                    android.graphics.Canvas(mini).apply {
-                        drawColor(android.graphics.Color.BLACK)
-                        val x = (mini.width - w) / 2; val y = (mini.height - h) / 2
-                        drawBitmap(bmp, null, android.graphics.RectF(x, y, x + w, y + h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                    }
-                    soften(mini)
-                    val done = mini.asImageBitmap()
-                    main.post { if (engine != null) { screen = around; show(done) } }
+                    finish(bmp, size, around)
                 }, worker)
             }
             if (every > 0) main.postDelayed(this, every)

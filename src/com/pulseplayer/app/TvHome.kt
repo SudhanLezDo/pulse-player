@@ -116,8 +116,8 @@ private data class Spot(val title: String, val detail: String, val film: Triple<
 private class Remote(val focus: FocusRequester, var last: String?, val menu: (VideoItem) -> Unit)
 
 @Composable
-fun TvHome(refresh: Int) {
-    val stack = remember { mutableStateListOf<Place>(Place.Start) }
+fun TvHome(refresh: Int, settings: Boolean = false) {
+    val stack = remember { mutableStateListOf(if (settings) Place.Options else Place.Start) }
     BackHandler(stack.size > 1) { stack.removeAt(stack.lastIndex) }
     LaunchedEffect(refresh) { Update.check(force = false) }
     val data = rememberHomeData(refresh)
@@ -449,7 +449,7 @@ private fun TvFolder(dir: File, d: HomeData, refresh: Int, remote: Remote, go: (
 
 // ---------------------------------------------------------------- hold OK on a video
 
-private enum class Ask { MENU, RENAME, DELETE }
+private enum class Ask { MENU, RENAME, DELETE, DETAILS }
 
 @Composable
 private fun TvMenu(v: VideoItem, isFilm: Boolean, close: () -> Unit) = Sheet(null, close) { leave ->
@@ -471,8 +471,24 @@ private fun TvMenu(v: VideoItem, isFilm: Boolean, close: () -> Unit) = Sheet(nul
             OptionRow(if (place != null) "Resume" else "Play", place?.let { formatTime(it.pos) }, false, Modifier.focusRequester(focus)) { leave(); PlayerActivity.open(ctx, v.path) }
             if (place != null) OptionRow("Start over", null, false) { leave(); Resume.forget(v.path); PlayerActivity.open(ctx, v.path) }
             if (place != null && place.time > 0) OptionRow("Remove from Continue watching", null, false) { leave(); Resume.unlist(v.path) }
+            OptionRow("Media details", null, false) { step = Ask.DETAILS }
             OptionRow("Rename", null, false) { change(Ask.RENAME) }
             OptionRow("Delete", null, false) { change(Ask.DELETE) }
+        }
+        Ask.DETAILS -> {
+            val all = rememberDetails(v.path)
+            if (all == null) Text("Reading…", Modifier.padding(vertical = 12.dp), color = Quiet, fontSize = 14.sp)
+            // Every line can take the focus, so the arrows scroll through all of it
+            val top = remember { FocusRequester() }
+            all?.forEachIndexed { n, f ->
+                Text(f.title, Modifier.padding(14.dp, 10.dp, 0.dp, 2.dp), color = AccentText, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                f.lines.forEachIndexed { i, (k, x) ->
+                    val m = if (n == 0 && i == 0) Modifier.focusRequester(top) else Modifier
+                    if (x.length > 30) OptionRow("$k: $x", null, false, m) {} else OptionRow(k, x, false, m) {}
+                }
+            }
+            LaunchedEffect(all != null) { if (all != null) top.requestFocusSafely() }
+            OptionRow("Done", null, false, Modifier.focusRequester(focus)) { leave() }
         }
         Ask.RENAME -> {
             val name = remember { File(v.path).nameWithoutExtension }

@@ -51,6 +51,8 @@ interface EngineListener {
 
 interface Engine {
     val surface: SurfaceView
+    /** Set while the app itself draws the picture instead of the video hardware. */
+    val texture: android.view.TextureView? get() = null
     /** The surface is exactly the picture; otherwise it fills the screen with the picture inside. */
     val surfaceIsPicture: Boolean
     /** The last seek has reached the screen, so the next one may be sent. */
@@ -92,7 +94,8 @@ private fun languageName(code: String?): String? =
 // ---------------------------------------------------------------- ExoPlayer: the TV's own video chip
 
 @OptIn(UnstableApi::class)
-class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineListener) : Engine {
+class ExoEngine(private val ctx: Context, private val host: FrameLayout, private val listener: EngineListener) : Engine {
+    private val tv = isTv(ctx)
     override val surfaceIsPicture = true
     override val supportsAudioDelay = false
 
@@ -127,6 +130,7 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
                 listener.onPlayState()
                 if (state == Player.STATE_ENDED) listener.onEnded()
             }
+            override fun onRenderedFirstFrame() { if (texture != null) surface.visibility = android.view.View.GONE } // the new picture is there
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = listener.onPlayState()
             override fun onVideoSizeChanged(v: VideoSize) {
                 if (v.width > 0) listener.onVideo(v.width * v.pixelWidthHeightRatio, v.height.toFloat(), player.videoFormat?.frameRate ?: 0f)
@@ -262,21 +266,35 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
     override fun applySubtitleStyle() { styleSubtitles(subs); liftSubtitles(lift) }
     override fun liftSubtitles(share: Float) { lift = share; subs.setBottomPaddingFraction(maxOf(share, Prefs.subPosition / 100f)) }
 
-    /** The TV's display hardware does the scaling, so zooming costs no extra decoding or GPU work. */
+    override var texture: android.view.TextureView? = null; private set
+
+    /**
+     * Up to the size of the screen the display hardware does the scaling, which costs nothing.
+     * A picture larger than the screen must have its edges cut off. The video hardware of TVs (seen on a TCL) ignores that and squeezes
+     * the whole picture into the screen, so on TVs the app draws it itself from then on.
+     */
     override fun place(p: Picture) {
-        val lp = surface.layoutParams
         val w = p.w.toInt().coerceAtLeast(2)
         val h = p.h.toInt().coerceAtLeast(2)
+        if (tv && texture == null && (w > p.viewW + 1 || h > p.viewH + 1)) {
+            val t = android.view.TextureView(ctx)
+            texture = t
+            host.addView(t, host.indexOfChild(surface) + 1, FrameLayout.LayoutParams(w, h, android.view.Gravity.CENTER))
+            player.setVideoTextureView(t)
+            return
+        }
+        val view = texture ?: surface
+        val lp = view.layoutParams
         if (lp.width != w || lp.height != h) {
             lp.width = w; lp.height = h
-            surface.layoutParams = lp
+            view.layoutParams = lp
         }
     }
 
     override fun release() {
         enhancer?.release()
         player.release()
-        (surface.parent as? FrameLayout)?.let { it.removeView(surface); it.removeView(subs) }
+        (surface.parent as? FrameLayout)?.let { it.removeView(surface); it.removeView(subs); texture?.let { t -> it.removeView(t) } }
     }
 }
 

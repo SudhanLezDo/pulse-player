@@ -1,7 +1,7 @@
 {
-  "versionCode": 16,
-  "versionName": "0.4.1",
+  "versionCode": 17,
+  "versionName": "0.4.2",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "490f4b9468eac3d64cfaff7c687c2c0eaf985e1998fa8091040f3471bc61bdb7",
-  "notes": "Smoother scrolling on TVs. Play and pause is the first button in the TV player. The story on the first page is complete again."
+  "sha256": "89d8b6b81547b9fefa47594d47b8da1564e0c24dd8a15b309d0fa2795cd4eb00",
+  "notes": "Zoom on TVs enlarges the whole picture and keeps its shape. Media details for every video: codecs, resolution, sound tracks and subtitles. Pages made for tablets. Settings in the TV player."
 }

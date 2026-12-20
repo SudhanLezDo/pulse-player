@@ -87,7 +87,7 @@ private fun TvError(p: PlayerActivity, text: String, modifier: Modifier) {
 enum class TvButton(val label: String, val icon: Int) {
     SUBTITLES("Subtitles", R.drawable.ic_subtitles), STYLE("Subtitle style", R.drawable.ic_format_size), SOUND("Sound", R.drawable.ic_audiotrack), ZOOM("Zoom", R.drawable.ic_zoom_in),
     SIZE("Picture size", R.drawable.ic_aspect_ratio), QUEUE("Videos in this folder", R.drawable.ic_view_list), MORE("Speed, sleep timer and more", R.drawable.ic_more_vert),
-    PREVIOUS("Previous video", R.drawable.ic_skip_previous), NEXT("Next video", R.drawable.ic_skip_next), RESTART("Start over", R.drawable.ic_replay);
+    INFO("Media details", R.drawable.ic_info), SETTINGS("Settings", R.drawable.ic_settings), PREVIOUS("Previous video", R.drawable.ic_skip_previous), NEXT("Next video", R.drawable.ic_skip_next), RESTART("Start over", R.drawable.ic_replay);
 
     val shown get() = name !in Prefs.tvOff.split(",")
     fun show(on: Boolean) { Prefs.tvOff = (Prefs.tvOff.split(",").filter { it.isNotEmpty() && it != name } + if (on) emptyList() else listOf(name)).joinToString(",") }
@@ -125,6 +125,8 @@ private fun TvControls(p: PlayerActivity) {
                 button(TvButton.SIZE) { p.openPanel(Panel.SHAPE) }
                 if (p.list.size > 1) button(TvButton.QUEUE) { p.openPanel(Panel.QUEUE) }
                 button(TvButton.MORE) { p.openPanel(Panel.MORE) }
+                button(TvButton.INFO) { p.openInfo() }
+                button(TvButton.SETTINGS) { p.openSettings() }
                 Text(label, Modifier.weight(1f).padding(horizontal = 12.dp), color = Color(0xCCFFFFFF), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 1)
                 if (p.hasPrevious) button(TvButton.PREVIOUS) { p.skip(-1) }
                 if (p.hasNext) button(TvButton.NEXT) { p.skip(1) }
@@ -227,6 +229,7 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
     }
     Panel.MORE -> listOf(Line("Speed", speedText(p.speed), step = { p.changeSpeed(p.speed + it * 0.05f) }) { p.changeSpeed(1f) }) + listOf(0 to "Off", -1 to "After this video", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour").map { (m, name) -> Line("Sleep timer: $name", selected = p.sleep == m) { p.sleepIn(m) } } +
         Line("Picture or sound problem? Try another way to play") { p.switchEngine(); p.show(Screen.HIDDEN) }
+    Panel.INFO -> p.info?.flatMap { f -> f.lines.map { (k, v) -> val name = if (k == "Codec" || (k == "Type" && f.title != "File")) f.title else k; if (v.length > 24) Line("$name: $v") else Line(name, v) } } ?: listOf(Line("Reading…"))
     Panel.SUB_STYLE -> subtitleStyleLines { p.subtitleStyleChanged() }
     Panel.AUDIO -> p.tracks.filter { it.type == TrackType.AUDIO }.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.AUDIO, t.id) } } + listOfNotNull(
         Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 10) }) { p.changeBoost(100) },

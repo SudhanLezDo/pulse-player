@@ -184,9 +184,13 @@ private fun NavItem(t: Tab, on: Boolean, modifier: Modifier, onClick: () -> Unit
 }
 
 @Composable
-private fun Page(content: LazyListScope.() -> Unit) = LazyColumn(
-    Modifier.fillMaxSize(), contentPadding = WindowInsets.systemBars.add(WindowInsets(0.dp, 8.dp, 0.dp, 96.dp)).asPaddingValues(), content = content
-)
+/** [narrow]: pages of settings stay in the middle of a tablet instead of running from edge to edge. */
+private fun Page(narrow: Boolean = false, content: LazyListScope.() -> Unit) {
+    val side = if (narrow) ((androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 640.dp) / 2).coerceAtLeast(0.dp) else 0.dp
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = WindowInsets.systemBars.add(WindowInsets(side, 8.dp, side, 96.dp)).asPaddingValues(), content = content)
+}
+/** How many phones fit side by side: 1 on a phone, 2 or 3 on a tablet. Lists and grids get that many times their columns. */
+@Composable private fun breadth() = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 400).coerceIn(1, 4)
 
 @Composable private fun Title(text: String, modifier: Modifier = Modifier) =
     Text(text, modifier, color = Paper, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -235,6 +239,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
     val folds = quiet && (d.series.isNotEmpty() || d.movies.isNotEmpty())
     val open = !folds || Prefs.allOpen
     val columns = posterColumns()
+    val broad = breadth()
     Page {
         item {
             Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 8.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -287,7 +292,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
             }
         }
         if (open && found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
-        if (open) videos(found, refresh)
+        if (open) videos(found, refresh, broad)
     }
 }
 
@@ -295,26 +300,35 @@ private fun gridGap(columns: Int) = when (columns) { 2 -> 14.dp; 3 -> 10.dp; els
 private fun gridSide(columns: Int) = if (columns == 2) 20.dp else 16.dp
 
 /** The app's list of videos: rows, two in a line, or large cards. The keys differ, so the view change is animated. */
-private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, folder: Boolean = true) = when (Prefs.view) {
-    1 -> items(list.chunked(Prefs.columns), key = { "g${Prefs.columns}" + it.first().path }) { line ->
-        Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(Prefs.columns), gridGap(Prefs.columns) / 2), Arrangement.spacedBy(gridGap(Prefs.columns))) {
-            line.forEach { v -> Tile(v, refresh, Modifier.weight(1f), small = Prefs.columns > 2) }
-            repeat(Prefs.columns - line.size) { Spacer(Modifier.weight(1f)) }
+private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, broad: Int, folder: Boolean = true) {
+    val small = Prefs.columns > 2
+    val n = if (Prefs.view == 1) Prefs.columns * broad else broad
+    items(list.chunked(n), key = { "${Prefs.view}-$n" + it.first().path }) { line ->
+        val gap = if (Prefs.view == 1) gridGap(Prefs.columns) else if (Prefs.view == 2) 20.dp else 0.dp
+        val side = when (Prefs.view) { 1 -> gridSide(Prefs.columns); 2 -> 20.dp; else -> 0.dp }
+        Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(side, gap / 2), Arrangement.spacedBy(gap)) {
+            line.forEach { v -> when (Prefs.view) {
+                1 -> Tile(v, refresh, Modifier.weight(1f), small = small)
+                2 -> Tile(v, refresh, Modifier.weight(1f), large = true, folder)
+                else -> Box(Modifier.weight(1f)) { VideoRow(v, refresh, folder) }
+            } }
+            repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
         }
     }
-    2 -> items(list, key = { "c" + it.path }) { v -> Box(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp)) { Tile(v, refresh, Modifier.fillMaxWidth(), large = true, folder) } }
-    else -> items(list, key = { it.path }) { v -> Box(Modifier.animateItem(placementSpec = Motion.normal())) { VideoRow(v, refresh, folder) } }
 }
 
 @Composable
 private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) {
     val state = rememberPagerState { recent.size }
     val hold = LocalHold.current
-    HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
+    val broad = breadth()
+    // On a tablet several cards stand side by side instead of one that fills the screen
+    val card = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40).coerceAtMost(420).dp
+    HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSize = androidx.compose.foundation.pager.PageSize.Fixed(card), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
         val r = recent.getOrNull(i) ?: return@HorizontalPager
         val (spot, open) = rememberOpener(r.path)
         val name = remember(r.title) { VideoName.parse(r.title) }
-        val away = kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
+        val away = if (broad > 1) 0f else kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
         Column(Modifier.graphicsLayer { scaleY = 1f - away * 0.06f; alpha = 1f - away * 0.45f }.press(RoundedCornerShape(30.dp), trim = false, onHold = { hold(byPath[r.path] ?: VideoItem(r.path, name.text, r.dur, File(r.path).length(), 0, name = name)) }, onClick = open)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).then(spot).clip(RoundedCornerShape(30.dp))) {
                 Thumb(r.path, Modifier.fillMaxSize())
@@ -453,9 +467,10 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
         ViewChoice(Prefs.episodeView, { Prefs.episodeView = it }, Prefs.episodeColumns) { Prefs.episodeColumns = it }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
     }
+    val broad = breadth()
     Page {
         item {
-            Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().aspectRatio(16f / 11).then(spot).clip(RoundedCornerShape(34.dp))) {
+            Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().then(if (broad > 1) Modifier.height(340.dp) else Modifier.aspectRatio(16f / 11)).then(spot).clip(RoundedCornerShape(34.dp))) {
                 Thumb(next.path, Modifier.fillMaxSize())
                 Box(Modifier.padding(12.dp).size(44.dp).press(CircleShape, "Back", 0.9f, onClick = back).background(Color(0x99000000)), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_arrow_back), "Back", Modifier.size(22.dp), tint = Color.White) }
             }
@@ -464,8 +479,8 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
             Column(Modifier.padding(20.dp, 18.dp, 20.dp, 10.dp)) {
                 Text(s.title, color = Paper, fontSize = 32.sp, lineHeight = 35.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
                 Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", longTime(s.episodes.sumOf { it.duration }), sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 5.dp), color = Quiet, fontSize = 14.sp)
-                AnimatedVisibility(film != null) { film?.let { FilmFacts(it, Modifier.padding(top = 12.dp)) } }
-                Row(Modifier.padding(top = 16.dp).fillMaxWidth().press(CircleShape, onClick = open).background(Glow).padding(vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
+                AnimatedVisibility(film != null) { film?.let { FilmFacts(it, Modifier.padding(top = 12.dp).widthIn(max = 760.dp)) } }
+                Row(Modifier.padding(top = 16.dp).widthIn(max = 420.dp).fillMaxWidth().press(CircleShape, onClick = open).background(Glow).padding(vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(24.dp), tint = OnGlow)
                     Text((if (Resume.get(next.path) != null) "Resume " else "Play ") + (episodeText(next.name) ?: ""), Modifier.padding(start = 6.dp), color = OnGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
@@ -479,18 +494,27 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
             }
         }
         fun name(v: VideoItem) = film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")
-        val n = Prefs.episodeColumns
+        val n = if (Prefs.episodeView == 1) Prefs.episodeColumns * broad else broad
+        val c = Prefs.episodeColumns
         when (Prefs.episodeView) {
             1 -> items(s.episodes.chunked(n), key = { "g$n" + it.first().path }) { line ->
-                Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(n), gridGap(n) / 2), Arrangement.spacedBy(gridGap(n))) {
-                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = false, small = n > 2) }
+                Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(c), gridGap(c) / 2), Arrangement.spacedBy(gridGap(c))) {
+                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = false, small = c > 2) }
                     repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            2 -> items(s.episodes, key = { "c" + it.path }) { v ->
-                Box(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp)) { EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.fillMaxWidth(), large = true, small = false) }
+            2 -> items(s.episodes.chunked(n), key = { "c$n" + it.first().path }) { line ->
+                Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp), Arrangement.spacedBy(20.dp)) {
+                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = true, small = false) }
+                    repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
-            else -> itemsIndexed(s.episodes, key = { _, v -> v.path }) { i, v -> Box(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i + 2)) { EpisodeRow(v, refresh, v.path == next.path, name(v)) } }
+            else -> itemsIndexed(s.episodes.chunked(n), key = { _, l -> "l$n" + l.first().path }) { i, line ->
+                Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i + 2)) {
+                    line.forEach { v -> Box(Modifier.weight(1f)) { EpisodeRow(v, refresh, v.path == next.path, name(v)) } }
+                    repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -515,7 +539,7 @@ fun FilmFacts(f: Film, modifier: Modifier = Modifier) {
 /** Set by the home screen: opens the menu of a video that is held. */
 private val LocalHold = staticCompositionLocalOf<(VideoItem) -> Unit> { {} }
 @Composable private fun HeldVideo(held: MutableState<VideoItem?>, data: HomeData?) { held.value?.let { v -> key(v.path) { VideoMenu(v, data?.movies?.any { it.path == v.path } == true) { held.value = null } } } }
-private enum class Step { MENU, RENAME, DELETE }
+private enum class Step { MENU, RENAME, DELETE, DETAILS }
 
 /**
  * After holding a video. The sheet stands on the bottom edge and grows upwards, so when the film's story arrives the lines under the finger stay where they are.
@@ -555,9 +579,14 @@ private fun VideoMenu(v: VideoItem, film: Boolean, close: () -> Unit) = Sheet(nu
                     if (local) {
                         Choice("Rename", R.drawable.ic_edit) { change(Step.RENAME) }
                         Choice("Share", R.drawable.ic_share) { leave(); VideoFiles.share(ctx, v.path) }
+                        Choice("Media details", R.drawable.ic_info) { step = Step.DETAILS }
                     }
                     if (place != null && place.time > 0) Choice("Remove from Continue watching", R.drawable.ic_history) { leave(); Resume.unlist(v.path) }
                     if (local) Choice("Delete", R.drawable.ic_delete, Color(if (palette.dark) 0xFFFF8A80 else 0xFFC62828)) { change(Step.DELETE) }
+                }
+                Step.DETAILS -> {
+                    DetailsList(v.path, Paper, Quiet)
+                    Row(Modifier.fillMaxWidth().padding(top = 16.dp), Arrangement.End) { Chip("Done", true) { leave() } }
                 }
                 Step.RENAME -> {
                     val name = remember { File(v.path).nameWithoutExtension }
@@ -748,6 +777,8 @@ private fun Folders(d: HomeData, open: (File) -> Unit) {
     ask?.let { HideDialog(it) { ask = null } }
     var choosing by remember { mutableStateOf(false) }
     if (choosing) FolderViewDialog { choosing = false }
+    val broad = breadth()
+    val n = if (Prefs.folderView == 1) Prefs.folderColumns * broad else broad
     Page {
     item {
         Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 8.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -757,17 +788,20 @@ private fun Folders(d: HomeData, open: (File) -> Unit) {
         }
     }
     when (Prefs.folderView) {
-        1 -> items(d.folders.chunked(Prefs.folderColumns), key = { "g${Prefs.folderColumns}" + it.first().first }) { line ->
+        1 -> items(d.folders.chunked(n), key = { "g$n" + it.first().first }) { line ->
             Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(Prefs.folderColumns), gridGap(Prefs.folderColumns) / 2), Arrangement.spacedBy(gridGap(Prefs.folderColumns))) {
                 line.forEach { (dir, videos) -> FolderTile(dir, videos, Modifier.weight(1f), false, { ask = dir }, Prefs.folderColumns > 2) { open(File(dir)) } }
-                repeat(Prefs.folderColumns - line.size) { Spacer(Modifier.weight(1f)) }
+                repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        2 -> items(d.folders, key = { "c" + it.first }) { (dir, videos) ->
-            Box(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp)) { FolderTile(dir, videos, Modifier.fillMaxWidth(), true, { ask = dir }) { open(File(dir)) } }
+        2 -> items(d.folders.chunked(n), key = { "c$n" + it.first().first }) { line ->
+            Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp), Arrangement.spacedBy(20.dp)) {
+                line.forEach { (dir, videos) -> FolderTile(dir, videos, Modifier.weight(1f), true, { ask = dir }) { open(File(dir)) } }
+                repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
-        else -> itemsIndexed(d.folders, key = { _, f -> f.first }) { i, (dir, videos) ->
-            Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i).fillMaxWidth().press(onHold = { ask = dir }) { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        else -> itemsIndexed(d.folders.chunked(n), key = { _, l -> "l$n" + l.first().first }) { i, line -> Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i)) { line.forEach { (dir, videos) ->
+            Row(Modifier.weight(1f).press(onHold = { ask = dir }) { open(File(dir)) }.padding(20.dp, 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(96.dp, 70.dp)) { // a small stack of the newest pictures
                     if (videos.size > 1) Thumb(videos[1].path, Modifier.align(Alignment.TopCenter).size(80.dp, 52.dp).clip(RoundedCornerShape(14.dp)))
                     Thumb(videos[0].path, Modifier.align(Alignment.BottomCenter).size(96.dp, 60.dp).clip(RoundedCornerShape(16.dp)))
@@ -779,7 +813,7 @@ private fun Folders(d: HomeData, open: (File) -> Unit) {
                 val fresh = videos.count { it.isNew }
                 if (fresh > 0) Tag("$fresh new", strong = true)
             }
-        }
+        }; repeat(n - line.size) { Spacer(Modifier.weight(1f)) } } }
     }
     item { Section("Browse storage") }
     items(d.volumes) { v -> FileRow(v.name, if (v.removable) R.drawable.ic_usb else R.drawable.ic_hard_drive) { open(File(v.path)) } }
@@ -845,12 +879,13 @@ private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, 
     val videos = remember(all, Prefs.sortBy, Prefs.sortDown) {
         Library.sort(all.orEmpty().filter { !it.isDir }.map { e -> d.byPath[e.file.path] ?: VideoItem(e.file.path, niceName(e.file.nameWithoutExtension), 0, e.file.length(), 0, e.file.lastModified() / 1000) })
     }
+    val broad = breadth()
     Page {
         item { Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { BackTitle(niceFolder(dir.path), back) }; ViewButton(Prefs.view) { Prefs.view = it }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }; Spacer(Modifier.width(8.dp)) } }
         if (all == null) return@Page
         if (all.isEmpty()) item { Text("No videos in this folder.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
         items(all.filter { it.isDir && !Prefs.isHidden(it.file.path) }, key = { it.file.path }) { e -> FileRow(niceFolder(e.file.path), R.drawable.ic_folder, { ask = e.file.path }) { open(e.file) } }
-        videos(videos, refresh, folder = false)
+        videos(videos, refresh, broad, folder = false)
     }
 }
 
@@ -866,7 +901,7 @@ private fun BackTitle(text: String, back: () -> Unit) = Row(Modifier.padding(8.d
 private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -> Unit, openButtons: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    Page {
+    Page(narrow = true) {
         item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 4.dp)) }
         item {
             Group("Look") {
@@ -904,7 +939,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
 }
 
 @Composable
-private fun ButtonsPage(back: () -> Unit) = Page {
+private fun ButtonsPage(back: () -> Unit) = Page(narrow = true) {
     item { BackTitle("Player buttons", back) }
     item { Text("Hold and drag to move.", Modifier.padding(22.dp, 0.dp, 22.dp, 14.dp), color = Quiet, fontSize = 14.sp) }
     item { ButtonEditor(Modifier.padding(horizontal = 16.dp).fillMaxWidth()) }
@@ -912,7 +947,7 @@ private fun ButtonsPage(back: () -> Unit) = Page {
 }
 
 @Composable
-private fun HiddenPage(d: HomeData, back: () -> Unit) = Page {
+private fun HiddenPage(d: HomeData, back: () -> Unit) = Page(narrow = true) {
     item { BackTitle("Folders", back) }
     item { Text("Switch a folder off to hide it.", Modifier.padding(22.dp, 0.dp, 22.dp, 12.dp), color = Quiet, fontSize = 14.sp) }
     item { FolderSwitches(d.allFolders, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) }
@@ -944,7 +979,7 @@ private fun ChipsLine(name: String, chips: @Composable () -> Unit) = Column(Modi
 @Composable
 private fun StylePage(back: () -> Unit) {
     var changes by remember { mutableIntStateOf(0) }
-    Page {
+    Page(narrow = true) {
         item { BackTitle("Subtitles", back) }
         item {
             Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(26.dp)).background(Color(0xFF3D4A52))) { SubtitleSample(changes) }
