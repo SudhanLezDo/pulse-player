@@ -329,9 +329,42 @@ class Previews(private val ctx: Context) {
     @Volatile private var path = ""
     @Volatile private var wanted = -1L
 
-    fun open(p: String) {
+    /** [found] is called on the main thread when the file has black bars of its own. */
+    fun open(p: String, found: (Bars) -> Unit) {
         path = p; wanted = -1; frame = null
         worker.post { cache.evictAll(); drop() }
+        worker.post {
+            val bars = BarStore.get(p) ?: measure(p)?.also { BarStore.save(p, it) }
+            if (bars != null && bars != Bars()) main.post { if (path == p) found(bars) }
+        }
+    }
+
+    /** Bars must be there in several bright frames; the smallest value wins, so no picture is ever cut off by mistake. */
+    private fun measure(p: String): Bars? {
+        val r = reader(p) ?: return null
+        val ms = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
+        val seen = ArrayList<Bars>()
+        for (part in listOf(0.35f, 0.2f, 0.5f, 0.65f, 0.8f, 0.1f)) {
+            if (path != p) return null
+            runCatching { r.frame((ms * part).toLong() * 1000) }.getOrNull()?.let { barsOf(it) }?.let { seen += it }
+            if (seen.size == 3 || (seen.size == 1 && seen[0] == Bars())) break
+        }
+        if (seen.isEmpty() || (seen.size == 1 && seen[0] != Bars())) return null
+        return Bars(seen.minOf { it.top }, seen.minOf { it.side })
+    }
+
+    private fun MediaMetadataRetriever.frame(us: Long): Bitmap? =
+        if (Build.VERSION.SDK_INT >= 27) getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
+        else getFrameAtTime(us)?.let { f -> Bitmap.createScaledBitmap(f, 320, 320 * f.height / f.width, true) }
+
+    private fun reader(source: String): MediaMetadataRetriever? {
+        if (source.startsWith("http")) return null
+        if (opened != source) {
+            drop(); opened = source
+            val r = MediaMetadataRetriever()
+            runCatching { if (source.startsWith("/")) r.setDataSource(source) else r.setDataSource(ctx, Uri.parse(source)) }.onSuccess { reader = r }.onFailure { r.release() }
+        }
+        return reader
     }
     private fun drop() { runCatching { reader?.release() }; reader = null; opened = "" }
     private var opened = ""
@@ -347,23 +380,32 @@ class Previews(private val ctx: Context) {
         if (slot != wanted || path.startsWith("http")) return
         val source = path
         val image = cache.get(slot) ?: runCatching {
-            if (opened != source) {
-                drop(); opened = source
-                val r = MediaMetadataRetriever()
-                runCatching { if (source.startsWith("/")) r.setDataSource(source) else r.setDataSource(ctx, Uri.parse(source)) }
-                    .onSuccess { reader = r }.onFailure { r.release() }
-            }
-            val us = slot * 1_000_000
-            val b = reader?.let {
-                if (Build.VERSION.SDK_INT >= 27) it.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
-                else it.getFrameAtTime(us)?.let { f -> Bitmap.createScaledBitmap(f, 320, 320 * f.height / f.width, true) }
-            }
+            val b = reader(source)?.frame(slot * 1_000_000)
             b?.asImageBitmap()?.also { cache.put(slot, it) }
         }.getOrNull()
         main.post { if (source == path && image != null) frame = image }
     }
 
     fun close() { worker.post { drop() }; thread.quitSafely() }
+}
+
+/** Bars inside one frame; null when the frame is too dark to tell. */
+fun barsOf(b: Bitmap): Bars? {
+    val w = b.width; val h = b.height
+    if (w < 32 || h < 32) return Bars()
+    val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
+    fun dark(c: Int) = (c shr 16 and 255) < 26 && (c shr 8 and 255) < 26 && (c and 255) < 26
+    var lit = 0; for (i in px.indices step 7) if (!dark(px[i])) lit++
+    if (lit * 7 < px.size / 5) return null
+    fun row(y: Int): Boolean { var n = 0; for (x in 0 until w step 3) if (!dark(px[y * w + x])) n++; return n * 3 <= w / 50 }
+    fun col(x: Int): Boolean { var n = 0; for (y in 0 until h step 3) if (!dark(px[y * w + x])) n++; return n * 3 <= h / 50 }
+    fun edges(size: Int, empty: (Int) -> Boolean): Float {
+        var a = 0; while (a < size * 2 / 5 && empty(a)) a++
+        var z = 0; while (z < size * 2 / 5 && empty(size - 1 - z)) z++
+        // Real bars are the same on both sides; anything else is just a dark scene
+        return if (a > size / 60 && kotlin.math.abs(a - z) <= size / 25) (minOf(a, z) + 2f) / size else 0f
+    }
+    return Bars(edges(h, ::row), edges(w, ::col))
 }
 
 object Thumbs {
@@ -376,20 +418,9 @@ object Thumbs {
 
     /** Wide films often carry black bars inside the picture. Cut them off, so the film itself fills the card. */
     private fun trimBars(b: Bitmap): Bitmap {
-        val w = b.width; val h = b.height
-        if (w < 32 || h < 32) return b
-        val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
-        fun dark(c: Int) = (c shr 16 and 255) < 26 && (c shr 8 and 255) < 26 && (c and 255) < 26
-        fun row(y: Int): Boolean { var lit = 0; for (x in 0 until w step 3) if (!dark(px[y * w + x])) lit++; return lit * 3 <= w / 50 }
-        fun col(x: Int): Boolean { var lit = 0; for (y in 0 until h step 3) if (!dark(px[y * w + x])) lit++; return lit * 3 <= h / 50 }
-        fun edges(size: Int, empty: (Int) -> Boolean): Int {
-            var a = 0; while (a < size * 2 / 5 && empty(a)) a++
-            var z = 0; while (z < size * 2 / 5 && empty(size - 1 - z)) z++
-            // Real bars are the same on both sides; anything else is just a dark scene
-            return if (a > size / 60 && kotlin.math.abs(a - z) <= size / 25) minOf(a, z) + 2 else 0
-        }
-        val top = edges(h, ::row); val side = edges(w, ::col)
-        return if (top == 0 && side == 0) b else Bitmap.createBitmap(b, side, top, w - 2 * side, h - 2 * top)
+        val bars = barsOf(b) ?: return b
+        val top = (bars.top * b.height).toInt(); val side = (bars.side * b.width).toInt()
+        return if (top == 0 && side == 0) b else Bitmap.createBitmap(b, side, top, b.width - 2 * side, b.height - 2 * top)
     }
 
     /** Pictures made by older versions. */

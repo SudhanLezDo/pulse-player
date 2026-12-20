@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "0.3.2",
+  "versionCode": 7,
+  "versionName": "0.3.3",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "d2509d458777a051aa5693c2b98d7c0334cdbac3872c13aa76a8f67a16e7a851",
-  "notes": "Folders and videos as list, grid or large cards, with 2 to 5 columns in the grid, and the bottom bar stays clear of the gesture pill."
+  "sha256": "0f308b70370c9324e3fd1f159c248ffcf90f74d745317306f978b09594731099",
+  "notes": "Films fill the screen from top to bottom, also when black bars are part of the file, with a Fill button in the player. Uses less battery while paused or locked. Fixes: double speed could get stuck, and Slide to unlock did not come back."
 }

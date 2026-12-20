@@ -20,7 +20,9 @@ class App : Application() {
         Prefs.sp = getSharedPreferences("settings", MODE_PRIVATE)
         Resume.sp = getSharedPreferences("resume", MODE_PRIVATE)
         ZoomStore.sp = getSharedPreferences("zoom", MODE_PRIVATE)
+        BarStore.sp = getSharedPreferences("bars", MODE_PRIVATE)
         Seen.sp = getSharedPreferences("seen", MODE_PRIVATE)
+        ZoomStore.renew()
         Fonts.dir = File(filesDir, "fonts")
     }
 }
@@ -132,17 +134,37 @@ object Resume {
 }
 
 enum class AspectMode(val label: String) {
-    FIT("Fit"), CROP("Fill (crop)"), STRETCH("Stretch"), ORIGINAL("Original size"),
+    /** Fills the screen when that cuts off only a little, otherwise shows the whole picture. */
+    AUTO("Automatic"),
+    FIT("Whole picture"), CROP("Fill screen"), STRETCH("Stretch"), ORIGINAL("Original size"),
     R16_9("16:9"), R4_3("4:3"), R21_9("21:9")
 }
 
 /** Picture size, always centred: 100 % is the size given by the mode. */
-data class Zoom(val mode: AspectMode = AspectMode.FIT, val percent: Float = 100f) {
+data class Zoom(val mode: AspectMode = AspectMode.AUTO, val percent: Float = 100f) {
     companion object { const val MIN = 25f; const val MAX = 400f }
+}
+
+/** Black bars that are part of the file, as a share of its height (top and bottom each) and width (each side). */
+data class Bars(val top: Float = 0f, val side: Float = 0f)
+
+object BarStore {
+    lateinit var sp: SharedPreferences
+    private fun key(path: String) = path + "|" + (if (path.startsWith("/")) File(path).length() else 0)
+    fun get(path: String): Bars? = sp.getString(key(path), null)?.split("|")?.let { p -> runCatching { Bars(p[0].toFloat(), p[1].toFloat()) }.getOrNull() }
+    fun save(path: String, b: Bars) = sp.edit().putString(key(path), "${b.top}|${b.side}").apply()
 }
 
 object ZoomStore {
     lateinit var sp: SharedPreferences
+    /** Once: "Fit at 100 %" used to be the normal state, now that is Automatic. */
+    fun renew() {
+        if (sp.getBoolean("auto", false)) return
+        val e = sp.edit().putBoolean("auto", true)
+        sp.all.forEach { (k, v) -> if ((v as? String)?.startsWith("FIT|100") == true) e.remove(k) }
+        e.apply()
+    }
+
     private fun folder(path: String) = "dir:" + path.substringBeforeLast('/')
 
     fun get(path: String): Zoom = (sp.getString(path, null) ?: sp.getString(folder(path), null))?.let { raw ->

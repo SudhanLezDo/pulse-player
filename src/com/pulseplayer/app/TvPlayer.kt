@@ -37,8 +37,8 @@ import kotlin.math.roundToInt
 /** The player for a remote control: everything in reach of the arrows, one line of small round buttons. */
 @Composable
 fun TvPlayer(p: PlayerActivity) {
-    LaunchedEffect(p.screen) {
-        p.frost.run(p.screen == Screen.PANEL || p.screen == Screen.ZOOM, 0)
+    LaunchedEffect(p.screen, p.inFront) {
+        p.frost.run(p.inFront && (p.screen == Screen.PANEL || p.screen == Screen.ZOOM), 0)
         p.liftSubtitles(when (p.screen) { Screen.CONTROLS -> 0.36f; Screen.ZOOM -> 0.2f; else -> 0f })
     }
     CompositionLocalProvider(LocalFrost provides p.frost) {

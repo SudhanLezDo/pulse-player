@@ -56,14 +56,19 @@ import kotlin.math.roundToInt
 @Composable
 fun PhonePlayer(p: PlayerActivity) {
     if (p.small) return // only the picture in the small window
-    val glassVisible = p.screen != Screen.HIDDEN || p.gauge != null || p.message != null || p.locked
-    LaunchedEffect(glassVisible, Prefs.frosted) { p.frost.run(glassVisible, 120) }
+    val glassVisible = p.screen != Screen.HIDDEN || p.gauge != null || p.message != null || p.lockShown
+    val moving = p.playing || p.scrubbing
+    // A still picture is copied once, and once more after a moment in case the frame was still on its way
+    LaunchedEffect(glassVisible && p.inFront, Prefs.frosted, moving, if (moving) 0L else p.position, p.zoom, p.picture) {
+        p.frost.run(glassVisible && p.inFront, if (moving) 120 else 0)
+        if (glassVisible && p.inFront && !moving) { kotlinx.coroutines.delay(400); p.frost.run(true, 0) }
+    }
     CompositionLocalProvider(LocalFrost provides p.frost) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight
             val covered = p.screen == Screen.CONTROLS && !p.locked
             LaunchedEffect(covered, wide) { p.liftSubtitles(if (!covered) 0f else if (wide) 0.31f else 0.16f) }
-            Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput(Unit) { detectTapGestures { p.toast("Slide to unlock") } } else Modifier.playerGestures(p)))
+            Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput("locked") { detectTapGestures { p.showLock() } } else Modifier.playerGestures(p)))
 
             if (longWait(p)) Waiting(Modifier.align(Alignment.Center), 76.dp)
             val shown = p.screen == Screen.CONTROLS && !p.locked
@@ -73,7 +78,7 @@ fun PhonePlayer(p: PlayerActivity) {
                 enter = Motion.riseIn(), exit = Motion.sinkOut()
             ) { Console(p, full = shown && !p.scrubbing, wide) }
 
-            AnimatedVisibility(p.locked, Modifier.align(Alignment.BottomCenter).safeArea().padding(bottom = 22.dp), enter = Motion.riseIn(), exit = Motion.popOut()) { SlideToUnlock { p.lock(false) } }
+            AnimatedVisibility(p.locked && p.lockShown, Modifier.align(Alignment.BottomCenter).safeArea().padding(bottom = 22.dp), enter = Motion.riseIn(), exit = Motion.popOut()) { SlideToUnlock({ p.showLock() }) { p.lock(false) } }
             AnimatedVisibility(p.holding, Modifier.align(Alignment.TopCenter).safeArea().padding(top = 18.dp), enter = Motion.dropIn(), exit = Motion.liftOut()) {
                 Row(Modifier.pane(CircleShape).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("2×", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold); Icon(painterResource(R.drawable.ic_fast_forward), null, Modifier.padding(start = 6.dp).size(18.dp), tint = Glow)
@@ -136,7 +141,7 @@ private fun <T : Any> Kept(value: T?, content: @Composable (T, Boolean) -> Unit)
 }
 
 @Composable
-private fun SlideToUnlock(open: () -> Unit) {
+private fun SlideToUnlock(touched: () -> Unit, open: () -> Unit) {
     val x = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val back = Motion.normal<Float>()
@@ -147,10 +152,16 @@ private fun SlideToUnlock(open: () -> Unit) {
         Text("Slide to unlock", Modifier.align(Alignment.Center).padding(start = 40.dp).graphicsLayer { alpha = (1f - x.value / room).coerceIn(0f, 1f); translationX = x.value * 0.25f }, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Box(
             Modifier.offset { androidx.compose.ui.unit.IntOffset(x.value.roundToInt(), 0) }.padding(5.dp).size(46.dp).clip(Morph(CircleShape, t)).background(Glow).pointerInput(Unit) {
-                fun settle() { held = false; scope.launch { x.animateTo(0f, back) } }
-                detectHorizontalDragGestures(onDragStart = { held = true }, onDragEnd = { if (x.value > room * 0.8f) open() else settle() }, onDragCancel = { settle() }) { c, by -> c.consume(); scope.launch { x.snapTo((x.value + by).coerceIn(0f, room)) } }
+                var at = 0f // counted directly, so a quick swipe is complete when the finger lifts
+                fun settle() { held = false; at = 0f; scope.launch { x.animateTo(0f, back) } }
+                detectHorizontalDragGestures(onDragStart = { held = true; at = x.value }, onDragEnd = { if (at > room * 0.7f) open() else settle() }, onDragCancel = { settle() }) { c, by ->
+                    c.consume(); touched()
+                    at = (at + by).coerceIn(0f, room)
+                    val to = at
+                    scope.launch { x.snapTo(to) }
+                }
             }, contentAlignment = Alignment.Center
-        ) { SwapIcon(if (x.value > room * 0.8f) R.drawable.ic_lock_open else R.drawable.ic_lock, "Slide to unlock", 20.dp, OnGlow) }
+        ) { SwapIcon(if (x.value > room * 0.7f) R.drawable.ic_lock_open else R.drawable.ic_lock, "Slide to unlock", 20.dp, OnGlow) }
     }
 }
 
@@ -196,7 +207,8 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
                 Round { Tap(R.drawable.ic_screen_rotation, "Rotate", size = 19.dp) { p.rotate() } }
                 Spacer(Modifier.weight(1f))
                 if (p.canShrink) Round { Tap(R.drawable.ic_picture_in_picture_alt, "Small window", size = 19.dp) { p.shrink() } }
-                Round { Label("${p.zoom.percent.roundToInt()}%", p.zoom.percent, "Zoom", p.zoom.percent != 100f || p.zoom.mode != AspectMode.FIT) { p.openPanel(Panel.SHAPE) } }
+                Round { Tap(R.drawable.ic_aspect_ratio, if (p.filling) "Show the whole picture" else "Fill the screen", size = 19.dp, tint = if (p.filling) Glow else Color.White) { p.toggleFill() } }
+                Round { Label("${p.zoom.percent.roundToInt()}%", p.zoom.percent, "Zoom", p.zoom.percent != 100f) { p.openPanel(Panel.SHAPE) } }
             }
         }
         // The seek bar stands alone at the bottom, without a panel around it
@@ -406,10 +418,10 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
  * One finger: sideways seeks with a live picture, up / down is brightness (left half) or volume (right half).
  */
 private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
-    .pointerInput(Unit) {
+    .pointerInput("taps") {
         detectTapGestures(
             onTap = { p.show(if (p.screen == Screen.HIDDEN) Screen.CONTROLS else Screen.HIDDEN) },
-            onLongPress = { if (p.screen != Screen.PANEL) p.hold(true) },
+            onLongPress = { }, // only so that a long press is not taken for a tap; the hold itself is below
             onDoubleTap = { o ->
                 when {
                     o.x < size.width / 3f -> p.jump(-1)
@@ -419,20 +431,25 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
             }
         )
     }
-    .pointerInput(Unit) {
+    .pointerInput("moves") {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             // Swipes from the very edge belong to the system (back, status bar)
             val edge = 24.dp.toPx()
             val usable = down.position.x > edge && down.position.x < size.width - edge && down.position.y > edge
             var axis = 0 // 1 seek, 2 volume or brightness
+            var tried = false // the hold is tried once per touch
             var raw = p.zoom.percent
             val from = p.position
             val right = down.position.x > size.width / 2f
             val level = if (right) p.volume else p.brightness
             try {
                 while (true) {
-                    val ev = awaitPointerEvent()
+                    // Holding still starts double speed. Start and end live in this one place, so it can never get stuck.
+                    val waiting = !tried && axis == 0 && !p.pinching && usable
+                    val left = 450 - (android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
+                    val ev = if (!waiting) awaitPointerEvent() else if (left > 0) withTimeoutOrNull(left) { awaitPointerEvent() } else null
+                    if (ev == null) { tried = true; if (p.screen != Screen.PANEL) p.hold(true); continue }
                     val fingers = ev.changes.filter { it.pressed }
                     if (fingers.isEmpty()) break
                     if (fingers.size >= 2 && axis == 0) {

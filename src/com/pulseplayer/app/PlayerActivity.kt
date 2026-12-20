@@ -44,6 +44,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     var screen by mutableStateOf(Screen.HIDDEN)
     var panel by mutableStateOf(Panel.SUBTITLES)
     var zoom by mutableStateOf(Zoom()); private set
+    var inFront by mutableStateOf(true); private set
+    var lockShown by mutableStateOf(false); private set
     var locked by mutableStateOf(false)          // phone: touches do nothing until unlocked
     var gauge by mutableStateOf<Pair<Gauge, Int>?>(null); private set
     var pinching by mutableStateOf(false)
@@ -120,7 +122,6 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         edgeToEdge()
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
@@ -179,7 +180,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         OnlineSubs.reset(path, title)
         subDelay = 0; audioDelay = 0; error = null; startedOnMpv = false
         videoW = 0f; videoH = 0f; picture = null
-        cancelScrub(); previews.open(path)
+        bars = Bars(); cancelScrub(); previews.open(path) { bars = it; place() }
         resumeAt = Resume.get(path)?.pos ?: 0
         Seen.open(path)
         if (resumeAt > 0 && Prefs.askResume) {
@@ -220,6 +221,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (subDelay != 0L) e.setSubtitleDelay(subDelay)
         root.removeCallbacks(tick)
         root.postDelayed(tick, 250)
+        keepScreenOn()
     }
 
     private fun closeEngine() { cancelScrub(); frost.follow(null); engine?.release(); engine = null }
@@ -232,7 +234,12 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     // ---- engine events
-    override fun onPlayState() { engine?.let { playing = it.playing; buffering = it.buffering } }
+    override fun onPlayState() { engine?.let { playing = it.playing; buffering = it.buffering }; keepScreenOn() }
+    /** Paused or failed: the phone may switch its screen off as usual. */
+    private fun keepScreenOn() {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (engine?.playing == true && error == null) window.addFlags(flag) else window.clearFlags(flag)
+    }
     override fun onTracks() {
         val e = engine ?: return
         tracks = e.tracks
@@ -261,6 +268,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
                 open(true, if (position > 0) position else resumeAt)
             } else {
                 closeEngine()
+                keepScreenOn()
                 buffering = false
                 android.util.Log.w("PulsePlayer", "playback failed: $message")
                 error = if (Prefs.engine == 1) "This device can't play this video by itself. Set Video decoding to Automatic in the settings." else "This video can't be played. The file may be damaged."
@@ -282,19 +290,29 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     // ---- picture
+    private var bars = Bars()
+    /** What Automatic has decided; shown by the button in the player. */
+    var filling by mutableStateOf(false); private set
     private fun base(): Pair<Float, Float>? {
         val vw = root.width.toFloat(); val vh = root.height.toFloat()
         if (videoW <= 0 || videoH <= 0 || vw <= 0 || vh <= 0) return null
         fun fit(aspect: Float) = if (vw / vh > aspect) vh * aspect to vh else vw to vw / aspect
-        val a = videoW / videoH
-        return when (zoom.mode) {
-            AspectMode.FIT -> fit(a)
-            AspectMode.CROP -> if (vw / vh > a) vw to vw / a else vh * a to vh
-            AspectMode.STRETCH -> vw to vh
+        // Sizes are worked out for the film itself; bars inside the file end up outside the screen
+        val sx = 1 - 2 * bars.side; val sy = 1 - 2 * bars.top
+        val a = (videoW * sx) / (videoH * sy)
+        fun whole(film: Pair<Float, Float>) = film.first / sx to film.second / sy
+        fun cover() = if (vw / vh > a) vw to vw / a else vh * a to vh
+        val lost = 1 - minOf(a, vw / vh) / maxOf(a, vw / vh) // share that is cut off when the screen is filled
+        val mode = if (zoom.mode == AspectMode.AUTO) (if (lost <= 0.13f) AspectMode.CROP else AspectMode.FIT) else zoom.mode
+        filling = mode == AspectMode.CROP
+        return when (mode) {
+            AspectMode.CROP -> whole(cover())
+            AspectMode.STRETCH -> whole(vw to vh)
             AspectMode.ORIGINAL -> videoW to videoH
             AspectMode.R16_9 -> fit(16f / 9)
             AspectMode.R4_3 -> fit(4f / 3)
             AspectMode.R21_9 -> fit(64f / 27)
+            else -> whole(fit(a))
         }
     }
 
@@ -311,6 +329,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         place()
         if (save) saveZoom()
     }
+    /** One tap: fill the screen, or show the whole picture. */
+    fun toggleFill() { val to = if (filling) AspectMode.FIT else AspectMode.CROP; changeZoom(Zoom(to)); toast(to.label) }
     fun saveZoom() = ZoomStore.save(uri, zoom)
     fun zoomForFolder() { ZoomStore.saveForFolder(uri, zoom); toast("Saved for every video in this folder") }
     val isLocal get() = uri.startsWith("/")
@@ -389,7 +409,9 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         val wide = root.width > root.height
         requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
-    fun lock(on: Boolean) { locked = on; show(if (on) Screen.HIDDEN else Screen.CONTROLS) }
+    private val hideLock = Runnable { lockShown = false }
+    fun showLock() { lockShown = true; root.removeCallbacks(hideLock); root.postDelayed(hideLock, 3000) }
+    fun lock(on: Boolean) { locked = on; if (on) showLock() else lockShown = false; show(if (on) Screen.HIDDEN else Screen.CONTROLS) }
     fun changeSubDelay(v: Long) { subDelay = v; engine?.setSubtitleDelay(v) }
     fun changeAudioDelay(v: Long) { audioDelay = v; engine?.setAudioDelay(v) }
     fun select(type: TrackType, id: String?) { engine?.select(type, id) }
@@ -473,7 +495,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     fun back() {
         when {
-            locked -> toast("Slide to unlock")
+            locked -> showLock()
             isTv && screen == Screen.PANEL && (panel == Panel.SUB_STYLE || panel == Panel.SUB_SEARCH) -> openPanel(Panel.SUBTITLES)
             screen == Screen.PANEL && panel == Panel.RESUME -> finish()
             screen == Screen.PANEL -> show(Screen.CONTROLS)
@@ -558,6 +580,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     // ---- lifecycle
     override fun onStart() {
         super.onStart()
+        inFront = true
+        if (engine != null) { root.removeCallbacks(tick); root.post(tick) }
         if (resumeOnReturn) engine?.setPlaying(true)
         resumeOnReturn = false
     }
@@ -566,6 +590,9 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         saveProgress()
         resumeOnReturn = engine?.playing == true
         engine?.setPlaying(false)
+        inFront = false
+        hold(false)
+        root.removeCallbacks(tick)
     }
     override fun onDestroy() {
         root.removeCallbacks(tick)
