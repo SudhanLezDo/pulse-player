@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
 enum class Gauge { VOLUME, BRIGHTNESS }
-enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details");
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details"), BALANCE("Sound balance");
 
     /** Order of the subtitle tabs, so they slide the right way. */
     val deep get() = when (this) { SUB_SEARCH -> 2; SUB_STYLE -> 1; else -> 0 }
@@ -216,6 +216,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             return
         }
         engine = e
+        if (mpv) balance?.own = { db -> engine === e && e.setBalance(db) }
         frost.follow(e, keep = turn != null)
         audioDelaySupported = e.supportsAudioDelay
         e.open(uri, at, Library.subtitlesFor(this, uri).sortedByDescending { it == newSubtitle })
@@ -272,6 +273,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (Prefs.autoNext && hasNext) root.post { skip(1) } else finish()
     }
     /** Automatic: go on in the other way, at the same place, and begin like that next time. */
+    override fun onSession(id: Int) { balance?.attach(id) }
     override fun onSlow(kind: String) {
         if (Prefs.engine != 0) return
         Slow.add(kind)
@@ -454,10 +456,14 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     /** One scale: up to 100 is the device's own volume, 100 to 200 makes the sound louder than that. */
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    /** Left / right for headphones. Never on a TV. */
+    val balance: Balance? by lazy { if (!isTv && Balance.possible) Balance(this) else null }
+    /** SoundPulse already makes it louder: both together would be far too loud. */
+    val loudest get() = if (balance?.state?.boosting == true) 100 else 200
     val volume: Int
         get() = if (boost > 100) boost else audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     fun changeVolume(v: Int) {
-        val level = v.coerceIn(0, 200)
+        val level = v.coerceIn(0, loudest)
         if ((level > 100) != (volume > 100)) buzz()
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val step = Math.round(minOf(level, 100) * max / 100f)
@@ -579,6 +585,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             locked -> showLock()
             editing -> editSubtitle(false)
             isTv && screen == Screen.PANEL && (panel == Panel.SUB_STYLE || panel == Panel.SUB_SEARCH) -> openPanel(Panel.SUBTITLES)
+            isTv && screen == Screen.PANEL && panel == Panel.INFO -> openPanel(Panel.MORE)
             screen == Screen.PANEL && panel == Panel.RESUME -> finish()
             screen == Screen.PANEL -> show(Screen.CONTROLS)
             screen != Screen.HIDDEN -> screen = Screen.HIDDEN
@@ -683,6 +690,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         root.removeCallbacks(sleepNow)
         closeEngine()
         previews.close()
+        balance?.close()
         frost.stop()
         super.onDestroy()
     }

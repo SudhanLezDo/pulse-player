@@ -99,7 +99,7 @@ object Details {
         return listOfNotNull(
             "Codec" to (names[f.sampleMimeType] ?: f.sampleMimeType?.substringAfter('/').orEmpty()),
             if (codecs.isNotEmpty()) "Profile" to codecs else null,
-            if (f.width > 0) "Resolution" to "${f.width} × ${f.height}" + (qualityText(minOf(f.width, f.height).let { h -> if (f.width >= 3800) 2160 else if (f.width >= 1900) 1080 else h })?.let { "  ($it)" } ?: "") else null,
+            if (f.width > 0) "Resolution" to "${f.width} × ${f.height}" + (qualityText(classHeight(f.width, f.height))?.let { "  ($it)" } ?: "") else null,
             if (f.width > 0 && f.height > 0) "Shape" to "%.2f : 1".format(f.width * f.pixelWidthHeightRatio / f.height) else null,
             if (fps > 0) "Frame rate" to "%.3f".format(Locale.US, fps).trimEnd('0').trimEnd('.') + " per second" else null,
             bits(f)?.let { "Data rate" to rate(it) },

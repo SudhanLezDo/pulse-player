@@ -77,7 +77,7 @@ fun PhonePlayer(p: PlayerActivity) {
             // The subtitle keeps its place, also while the controls are shown
             Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput("locked") { detectTapGestures { p.showLock() } } else Modifier.playerGestures(p)))
 
-            if (longWait(p) && p.turn == null) Waiting(Modifier.align(Alignment.Center), 76.dp)
+            if (longWait(p) && p.turn == null) FilmLoader(Modifier.align(Alignment.Center), 104.dp)
             val sheet = p.screen == Screen.PANEL || p.screen == Screen.ZOOM
             // Closing a sheet: the buttons come back when it is out of their way, not through its glass
             var leaving by remember { mutableStateOf(false) }
@@ -154,6 +154,26 @@ private fun Neighbours(p: PlayerActivity) {
         val at = p.list.indexOf(p.uri)
         if (at >= 0) listOf(at + 1, at - 1).mapNotNull { p.list.getOrNull(it) }.forEach { Thumbs.get(ctx, it) }
     }
+}
+
+/** Left / right for the headphones that are connected. The value is SoundPulse's own when that app is on. */
+@androidx.annotation.RequiresApi(28)
+@Composable
+private fun BalanceSheet(b: Balance) {
+    val s = b.state
+    if (!s.headphone) { Text("Connect headphones to change the balance.", Modifier.padding(vertical = 14.dp), color = Color(0xCCFFFFFF), fontSize = 15.sp); return }
+    Row(Modifier.padding(top = 2.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_balance), null, Modifier.size(19.dp), tint = Glow)
+        Text(s.name, Modifier.weight(1f).padding(start = 10.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (s.linked) Text("SoundPulse", Modifier.clip(CircleShape).background(palette.chip).padding(10.dp, 4.dp), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+    if (s.offer != 0f) {
+        Text("Use ${balanceText(s.offer)} in SoundPulse too?", Modifier.padding(bottom = 8.dp), color = Color.White, fontSize = 14.sp)
+        ChipRow { Chip("Use it", true) { b.answer(true) }; Chip("No", false) { b.answer(false) } }
+    }
+    SliderLine("Balance", balanceText(s.db), s.db, -10f..10f, 0f) { b.change(it) }
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("L", color = Color(0xB3FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Bold); Text("R", color = Color(0xB3FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+    ChipRow { Chip("− 0.1", false) { b.change(b.state.db - 0.1f) }; Chip("Centre", abs(s.db) < 0.05f) { b.change(0f) }; Chip("+ 0.1", false) { b.change(b.state.db + 0.1f) } }
 }
 
 /** The last picture slides out, the next video's picture slides in beside it, then melts into the video as soon as that really plays. */
@@ -281,12 +301,13 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
 }
 
 /** Buttons that make no sense right now (no other episode, no small window) are left out. */
-private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; else -> true }
+private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; Control.BALANCE -> p.balance != null; else -> true }
 private fun act(p: PlayerActivity, c: Control) = when (c) {
     Control.QUEUE -> p.openPanel(Panel.QUEUE)
     Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
     Control.SUB_STYLE -> p.openPanel(Panel.SUB_STYLE)
     Control.INFO -> p.openPanel(Panel.INFO)
+    Control.BALANCE -> p.openPanel(Panel.BALANCE)
     Control.SOUND -> p.openPanel(Panel.AUDIO)
     Control.LOCK -> p.lock(true)
     Control.ROTATE -> p.rotate()
@@ -415,7 +436,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 items(p.tracks.filter { it.type == TrackType.AUDIO }) { t -> Choice(t.label, t.selected) { p.select(TrackType.AUDIO, t.id) } }
                 item {
                     var v by remember { mutableIntStateOf(p.volume) }
-                    SliderLine("Volume, up to 200%", "$v%", v.toFloat(), 0f..200f, 100f) { x -> v = x.roundToInt(); p.changeVolume(v) }
+                    SliderLine("Volume, up to ${p.loudest}%", "$v%", v.toFloat(), 0f..p.loudest.toFloat(), 100f) { x -> v = x.roundToInt(); p.changeVolume(v) }
                     if (p.audioDelaySupported) SliderLine("Timing", delayText(p.audioDelay), p.audioDelay.toFloat(), -2000f..2000f, 0f) { x -> p.changeAudioDelay((x / 50).roundToInt() * 50L) }
                 }
             }
@@ -435,6 +456,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     }
                 }
             }
+            Panel.BALANCE -> item { p.balance?.let { BalanceSheet(it) } }
             Panel.INFO -> item { DetailsList(p.uri, Color.White, Color(0xB3FFFFFF)) }
             Panel.MORE -> item {
                 // Buttons that were moved out of the player; speed and sleep timer are below anyway
@@ -541,7 +563,7 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
             val right = down.position.x > size.width / 2f
             val level = if (right) p.volume else p.brightness
             var grip = down.position // where the swipe was recognised: it starts from zero there, without a jump
-            val most = if (level >= 100) 200 else 100; var stopped = false
+            val most = if (level >= 100) p.loudest else 100; var stopped = false
             val span = minOf(size.height.toFloat(), size.width * 1.3f)
             try {
                 while (true) {

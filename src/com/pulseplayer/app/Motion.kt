@@ -10,6 +10,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -164,6 +165,37 @@ fun Rolling(text: String, value: Float, color: Color, size: TextUnit, weight: Fo
 /** The Expressive loading sign: a shape that keeps turning into the next one. */
 @Composable
 fun Waiting(modifier: Modifier = Modifier, size: Dp = 64.dp) = LoadingIndicator(modifier.size(size), color = Glow)
+
+/** While a video is being opened: a strip of film that is pulled on picture by picture, as in a projector. */
+@Composable
+fun FilmLoader(modifier: Modifier = Modifier, width: Dp = 104.dp) {
+    val run = androidx.compose.animation.core.rememberInfiniteTransition(label = "film")
+    val t = run.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.keyframes {
+        durationMillis = 900
+        0f at 0 using androidx.compose.animation.core.CubicBezierEasing(0.35f, 0f, 0.1f, 1f)
+        1f at 560 // the picture stands still for a moment before the next one comes
+        1f at 900
+    }), label = "pull")
+    val tint = Glow
+    androidx.compose.foundation.Canvas(modifier.size(width, width * 0.66f)) {
+        val w = size.width; val h = size.height
+        val shape = androidx.compose.ui.graphics.Path().apply { addRoundRect(RoundRect(size.toRect(), CornerRadius(h * 0.22f))) }
+        drawContext.canvas.save(); drawContext.canvas.clipPath(shape)
+        drawRect(Color(0xCC121212))
+        val shift = -t.value * w
+        val hole = Size(w * 0.085f, h * 0.085f); val step = w / 6
+        for (i in 0..12) { val x = shift + i * step + (step - hole.width) / 2
+            for (y in listOf(h * 0.07f, h * 0.845f)) drawRoundRect(Color(0x8CFFFFFF), androidx.compose.ui.geometry.Offset(x, y), hole, CornerRadius(hole.height * 0.35f)) }
+        for (i in 0..1) {
+            val x = shift + i * w; val pic = Size(w * 0.86f, h * 0.56f); val left = x + (w - pic.width) / 2; val top = (h - pic.height) / 2
+            drawRoundRect(tint.copy(alpha = 0.2f), androidx.compose.ui.geometry.Offset(left, top), pic, CornerRadius(h * 0.1f))
+            val s = h * 0.15f; val cx = x + w / 2 - s * 0.12f; val cy = h / 2
+            val play = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s * 0.7f, cy - s); lineTo(cx + s, cy); lineTo(cx - s * 0.7f, cy + s); close() }
+            drawPath(play, tint); drawPath(play, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(s * 0.45f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        }
+        drawContext.canvas.restore()
+    }
+}
 
 /** A value that fills up from zero the first time it is seen. */
 @Composable

@@ -31,6 +31,7 @@ import androidx.media3.ui.SubtitleView
 import dev.jdtech.mpv.MPVLib
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.log2
 
 enum class TrackType { AUDIO, SUBTITLE }
@@ -47,6 +48,8 @@ interface EngineListener {
     fun onFail(message: String)
     /** The device's own decoder loses many pictures; [kind] names the sort of video. */
     fun onSlow(kind: String)
+    /** The number under which the system knows this sound. */
+    fun onSession(id: Int)
 }
 
 interface Engine {
@@ -81,6 +84,8 @@ interface Engine {
     fun keepSubtitle(on: Boolean) {}
     /** Keeps subtitles at least this far (share of the height) from the bottom, so controls never cover them. */
     fun liftSubtitles(share: Float)
+    /** Left / right in dB, done by the engine itself. False: it cannot, so the system's sound effects must do it. */
+    fun setBalance(db: Float): Boolean = false
     fun place(p: Picture)
     fun release()
 }
@@ -141,7 +146,7 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
                 subs.setCues(g.cues)
                 subtitleText = textOf(g.cues)
             }
-            override fun onAudioSessionIdChanged(id: Int) { enhancer?.release(); enhancer = null; setBoost(boost) }
+            override fun onAudioSessionIdChanged(id: Int) { enhancer?.release(); enhancer = null; setBoost(boost); listener.onSession(id) }
             override fun onPlayerError(e: PlaybackException) = fail(e.errorCodeName)
             override fun onTracksChanged(t: Tracks) {
                 // The chip cannot decode this picture or sound (for example DTS): hand over to mpv
@@ -164,6 +169,7 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
             }
         })
         applySubtitleStyle()
+        listener.onSession(player.audioSessionId)
         subs.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) subs.post { applySubtitleStyle() } }
     }
 
@@ -511,6 +517,16 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     override fun liftSubtitles(share: Float) {
         lift = share
         mpv.setPropertyString("sub-pos", "${100 - maxOf(Prefs.subPosition, (share * 100).toInt()) + 4}")
+    }
+
+    // A sound number of its own made mpv's sound start hang on Android 16, so mpv does the balance in its own filter:
+    // first down to two channels (with the centre), then the quieter side is turned down. Later changes need no restart of the sound.
+    private var balanced = false
+    override fun setBalance(db: Float): Boolean {
+        val b = if (abs(db) < 0.05f) 0.0 else (1 - Math.pow(10.0, -abs(db) / 20.0)) * kotlin.math.sign(db)
+        if (!balanced) { if (b == 0.0) return true; balanced = true; mpv.command(arrayOf("af", "add", "@pb:lavfi=[aformat=channel_layouts=stereo,stereotools=balance_out=%.4f]".format(Locale.US, b))); return true }
+        mpv.command(arrayOf("af-command", "pb", "balance_out", "%.4f".format(Locale.US, b)))
+        return true
     }
 
     /** Same picture rectangle as ExoPlayer, expressed as mpv's aspect and log2 zoom. */

@@ -11,6 +11,9 @@
     <!-- Needed to see subtitle files and fonts on USB drives -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
+    <!-- SoundPulse, when installed, shares its balance with the phone player -->
+    <queries><package android:name="com.soundpulse.app" /></queries>
+
     <application
         android:name=".App"
         android:allowBackup="true"

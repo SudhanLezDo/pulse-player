@@ -24,6 +24,9 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Zoom past the screen edge on TVs: the TCL video hardware ignores the crop and squeezes the whole picture in. `ExoEngine.place` therefore switches to a TextureView there; never enlarge a SurfaceView past the screen on a TV. The emulator does not show this bug.
 - `Details.kt`: media details (media3-inspector). Tablets: `breadth()` multiplies columns, `Page(narrow = true)` for settings.
 - `test-tools/` (local only, not on GitHub): boot.sh, stop.sh, lib.sh, wall.sh, rel.mjs, ship.sh.
+- `Balance.kt` (phones and tablets, API 28+): left/right for headphones. SoundPulse running → only its value is shown and set through its `LinkProvider`; otherwise ExoPlayer gets a 2-channel `DynamicsProcessing` on its audio session and mpv a lavfi `stereotools` filter (`setBalance`). Never give mpv `audiotrack-session-id`. While SoundPulse boosts, the volume stops at 100 %.
+- The emulator runs with -no-audio: mpv hangs at its sound start there (0.4.2 too), so test mpv only on a real device.
+- `FilmLoader` in Motion.kt: the loading film strip in both players.
 - Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
 - Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.

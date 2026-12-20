@@ -116,13 +116,18 @@ class Series(val title: String, val episodes: List<VideoItem>) {
     /** Where to go on: the episode in progress, else the first one not finished. */
     val next: VideoItem get() = episodes.filter { Resume.get(it.path) != null }.maxByOrNull { Resume.get(it.path)!!.time } ?: episodes.firstOrNull { !Seen.finished(it.path) } ?: episodes.first()
     val year: Int? get() = episodes.firstNotNullOfOrNull { it.name.year } ?: VideoName.parse(episodes.first().path.substringBeforeLast('/').substringAfterLast('/')).year
+    /** "5 episodes (3 to 7)" when the first ones are missing, so nobody takes the numbers for a mistake. */
+    val count: String get() {
+        val n = episodes.mapNotNull { it.name.episode }
+        return "${episodes.size} episodes" + if (seasons <= 1 && n.isNotEmpty() && n.min() > 1) " (${n.min()} to ${n.max()})" else ""
+    }
     val seasons get() = episodes.mapNotNull { it.name.season }.distinct().size
 }
 
 /** Length and height of videos the system has no list entry for (USB drives on many TVs). Read once per file. */
 object Facts {
     lateinit var sp: SharedPreferences
-    private fun key(path: String, size: Long) = "$path|$size"
+    private fun key(path: String, size: Long) = "2|$path|$size" // 2: the height is that of the picture class
     fun get(path: String, size: Long): Pair<Long, Int>? = sp.getString(key(path, size), null)?.split("|")?.let { p -> (p[0].toLongOrNull() ?: 0) to (p[1].toIntOrNull() ?: 0) }
     /** Only while [may] is true: reading a drive must never disturb a video that plays from it. */
     suspend fun fill(videos: List<VideoItem>, may: () -> Boolean) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -134,8 +139,8 @@ object Facts {
             val (ms, h) = runCatching {
                 r.setDataSource(v.path)
                 fun n(k: Int) = r.extractMetadata(k)?.toLongOrNull() ?: 0
-                n(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION) to minOf(n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT))
-            }.getOrDefault(0L to 0L)
+                n(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION) to classHeight(n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt(), n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt())
+            }.getOrDefault(0L to 0)
             runCatching { r.release() }
             if (!File(v.path).exists()) return@withContext // the drive is gone
             sp.edit().putString(key(v.path, v.size), "$ms|$h").apply()
@@ -405,7 +410,7 @@ object Library {
             while (c.moveToNext()) {
                 val path = c.getString(0) ?: continue
                 val name = VideoName.parse(File(path).nameWithoutExtension, folderName(path.substringBeforeLast('/')))
-                out += VideoItem(path, name.text, c.getLong(1), c.getLong(2), minOf(c.getInt(3), c.getInt(4)), c.getLong(5), name)
+                out += VideoItem(path, name.text, c.getLong(1), c.getLong(2), classHeight(c.getInt(3), c.getInt(4)), c.getLong(5), name)
             }
         }
         out

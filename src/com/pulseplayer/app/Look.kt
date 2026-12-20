@@ -670,5 +670,7 @@ fun longTime(ms: Long): String { val m = ms / 60_000; return if (m >= 60) "${m /
 fun episodeText(n: VideoName): String? = n.episode?.let { e -> if (n.season != null) "S${n.season} E$e" else "Episode $e" }
 /** Folder names of downloads are as messy as file names; ordinary ones stay as they are. */
 fun niceFolder(path: String): String = folderName(path).let { if (it.length > 24) niceName(it) else it }
+/** The class of a picture, as 16:9 height. A wide film of 1920 x 800 is full HD, although it has only 800 lines. */
+fun classHeight(w: Int, h: Int) = if (w <= 0 || h <= 0) 0 else maxOf(minOf(w, h), maxOf(w, h) * 9 / 16)
 fun qualityText(h: Int) = when { h >= 2000 -> "4K"; h >= 1400 -> "1440p"; h >= 1000 -> "1080p"; h >= 700 -> "720p"; h > 0 -> "${h}p"; else -> null }
 

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -205,7 +206,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                 }
             }
             if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
-                TvCard("s" + s.title, remote, target, s.next.path, s.title, "${s.episodes.size} episodes", modifier = m, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
+                TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = m, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
             }
             if (d.movies.isNotEmpty()) part("Movies", d.movies, { "m" + it.path }, Prefs.tvMovies, { go(Place.All(Kind.MOVIES)) }) { v, m ->
                 TvCard("m" + v.path, remote, target, v.path, v.name.title, listOfNotNull(v.name.year?.toString(), if (v.duration > 0) longTime(v.duration) else null).joinToString("  ·  "), seen(v.path), m, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(v.name.year?.toString(), facts(v)).joinToString("  ·  "), Triple(v.name.title, v.name.year, false))) }) { PlayerActivity.open(ctx, v.path) }
@@ -373,17 +374,18 @@ private fun TvVideo(v: VideoItem, title: String, detail: String, remote: Remote,
     val open = { PlayerActivity.open(ctx, v.path) }
     if (!list) { TvCard("v" + v.path, remote, target, v.path, title, detail, seen, Modifier.fillMaxWidth(), badge, done, 2, { remote.menu(v) }, {}, open); return }
     val id = "v" + v.path
-    Focusable(open, (if (id == target) Modifier.focusRequester(remote.focus) else Modifier).fillMaxWidth().onFocusChanged { if (it.hasFocus) remote.last = id }.onPreviewKeyEvent { e -> if (e.key == Key.Menu) { if (e.type == KeyEventType.KeyUp) remote.menu(v); true } else false }, RoundedCornerShape(18.dp), Color.Transparent, Paper, 1.015f, { remote.menu(v) }) { on ->
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Focusable(open, (if (id == target) Modifier.focusRequester(remote.focus) else Modifier).fillMaxWidth().onFocusChanged { if (it.hasFocus) remote.last = id }.onPreviewKeyEvent { e -> if (e.key == Key.Menu) { if (e.type == KeyEventType.KeyUp) remote.menu(v); true } else false }, RoundedCornerShape(18.dp), Color.Transparent, RaisedMore, 1f, { remote.menu(v) }) { on ->
+        // A calm highlight: a white bar as wide as the screen flashes when the focus moves down a list
+        Row((if (on) Modifier.border(2.5.dp, Paper, RoundedCornerShape(18.dp)) else Modifier).fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(124.dp, 70.dp).clip(RoundedCornerShape(11.dp))) {
                 Thumb(v.path, Modifier.fillMaxSize())
                 if (seen > 0) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(7.dp).height(3.dp).clip(CircleShape).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(filled(seen)).fillMaxHeight().background(Glow)) }
             }
             Column(Modifier.weight(1f).padding(horizontal = 18.dp)) {
-                Text(title, color = if (on) Ink else Paper, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(detail, Modifier.padding(top = 3.dp), color = if (on) Ink.copy(alpha = 0.7f) else Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = Paper, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, Modifier.padding(top = 3.dp), color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (done) Icon(painterResource(R.drawable.ic_check), "Watched", Modifier.padding(end = 10.dp).size(20.dp), tint = if (on) Ink else AccentText)
+            if (done) Icon(painterResource(R.drawable.ic_check), "Watched", Modifier.padding(end = 10.dp).size(20.dp), tint = AccentText)
         }
     }
 }
@@ -397,8 +399,8 @@ private fun TvAll(kind: Kind, d: HomeData, remote: Remote, go: (Place) -> Unit) 
     TvGrid { n ->
         wide("title") { TvTitle(kind.label, if (kind == Kind.SERIES) "${d.series.size}" else folderLine(videos), kind != Kind.SERIES) }
         if (kind == Kind.SERIES) items(d.series, key = { it.title }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(1) }) { s ->
-            if (n > 1) TvCard("s" + s.title, remote, target, s.next.path, s.title, "${s.episodes.size} episodes", modifier = Modifier.fillMaxWidth()) { go(Place.Show(s.title)) }
-            else OptionRow(s.title, "${s.episodes.size} episodes", false, if ("s" + s.title == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Show(s.title)) }
+            if (n > 1) TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = Modifier.fillMaxWidth()) { go(Place.Show(s.title)) }
+            else OptionRow(s.title, s.count, false, if ("s" + s.title == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Show(s.title)) }
         } else items(videos, key = { it.path }) { v -> TvVideo(v, if (kind == Kind.MOVIES || n > 1) v.name.title else v.title, if (kind == Kind.MOVIES || n > 1) short(v) else facts(v, true), remote, target, n == 1) }
     }
 }
@@ -411,7 +413,7 @@ private fun TvShow(show: Series?, refresh: Int, remote: Remote, gone: () -> Unit
     val target = remember(show.title) { "v" + next.path } // always the episode that comes next
     LaunchedEffect(Unit) { remote.focus.requestFocusSafely() }
     TvGrid { n ->
-        wide("title") { TvTitle(show.title, listOfNotNull(if (show.seasons > 1) "${show.seasons} seasons" else null, "${show.episodes.size} episodes", longTime(show.episodes.sumOf { it.duration }).takeIf { show.episodes.all { e -> e.duration > 0 } }, sizeText(show.episodes.sumOf { it.size })).joinToString("  ·  "), false) }
+        wide("title") { TvTitle(show.title, listOfNotNull(if (show.seasons > 1) "${show.seasons} seasons" else null, show.count, longTime(show.episodes.sumOf { it.duration }).takeIf { show.episodes.all { e -> e.duration > 0 } }, sizeText(show.episodes.sumOf { it.size })).joinToString("  ·  "), false) }
         if (film != null) wide("film") { FilmFacts(film, Modifier.padding(5.dp, 0.dp, 5.dp, 6.dp).widthIn(max = 760.dp)) }
         show.episodes.groupBy { it.name.season }.forEach { (season, list) ->
             if (show.seasons > 1) wide("season$season") { TvHeading("Season ${season ?: 1}") }

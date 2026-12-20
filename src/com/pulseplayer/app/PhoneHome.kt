@@ -396,7 +396,7 @@ private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series)
     }
 }
 
-@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) = Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, "${s.episodes.size} episodes") { show(s) }
+@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) = Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, s.count) { show(s) }
 
 @Composable private fun Swipe(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
 
@@ -478,7 +478,7 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
         item {
             Column(Modifier.padding(20.dp, 18.dp, 20.dp, 10.dp)) {
                 Text(s.title, color = Paper, fontSize = 32.sp, lineHeight = 35.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
-                Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", longTime(s.episodes.sumOf { it.duration }), sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 5.dp), color = Quiet, fontSize = 14.sp)
+                Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, longTime(s.episodes.sumOf { it.duration }), sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 5.dp), color = Quiet, fontSize = 14.sp)
                 AnimatedVisibility(film != null) { film?.let { FilmFacts(it, Modifier.padding(top = 12.dp).widthIn(max = 760.dp)) } }
                 Row(Modifier.padding(top = 16.dp).widthIn(max = 420.dp).fillMaxWidth().press(CircleShape, onClick = open).background(Glow).padding(vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(24.dp), tint = OnGlow)

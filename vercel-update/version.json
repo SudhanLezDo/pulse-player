@@ -1,7 +1,7 @@
 {
-  "versionCode": 17,
-  "versionName": "0.4.2",
+  "versionCode": 18,
+  "versionName": "0.5.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "89d8b6b81547b9fefa47594d47b8da1564e0c24dd8a15b309d0fa2795cd4eb00",
-  "notes": "Zoom on TVs enlarges the whole picture and keeps its shape. Media details for every video: codecs, resolution, sound tracks and subtitles. Pages made for tablets. Settings in the TV player."
+  "sha256": "9fb68cd8a66df1a8a0dae920df02775157bb058a86e9fe888823a1a1e520f526",
+  "notes": "Sound balance for headphones on phones and tablets, shared with SoundPulse. A film strip while a video opens. Right quality label for wide films. Calmer series pages on the TV."
 }
