@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "0.4.0",
+  "versionCode": 16,
+  "versionName": "0.4.1",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "7ac85661b6fe485569caff1cebea1adf2c16f946fad54a722bdb67c9619a9a33",
-  "notes": "New pages for the TV, also for videos on USB drives: series, movies, sorting, list or cards, and a menu on holding OK. What you set in one episode counts for the whole series. Subtitles are off until you switch them on. Smoother playing on TVs."
+  "sha256": "490f4b9468eac3d64cfaff7c687c2c0eaf985e1998fa8091040f3471bc61bdb7",
+  "notes": "Smoother scrolling on TVs. Play and pause is the first button in the TV player. The story on the first page is complete again."
 }

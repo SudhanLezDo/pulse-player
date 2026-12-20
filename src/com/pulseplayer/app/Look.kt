@@ -440,7 +440,7 @@ fun barsOf(b: Bitmap): Bars? {
 object Thumbs {
     /** One at a time: a 2 GB TV must not decode several frames at once. */
     private val worker = Dispatchers.IO.limitedParallelism(1)
-    private val memory = object : LruCache<String, Bitmap>(24 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
+    private val memory = object : LruCache<String, Bitmap>(32 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
 
     fun ready(path: String): Bitmap? = memory.get(path)
     /** Waits while [may] is false: the page behind a playing video must not use the drive and the video chip. */
@@ -473,7 +473,9 @@ object Thumbs {
         if (!path.startsWith("/")) return null
         val src = File(path)
         val cache = cacheFile(ctx, path, src.length())
-        if (cache.exists()) return if (cache.length() == 0L) null else BitmapFactory.decodeFile(cache.path)
+        // Kept on the graphics side, so showing it costs the page nothing. A TV card needs half the size, and twice as many fit in memory
+        fun small() = BitmapFactory.decodeFile(cache.path, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.HARDWARE; if (isTv(ctx)) inSampleSize = 2 })
+        if (cache.exists()) return if (cache.length() == 0L) null else small()
         val r = MediaMetadataRetriever()
         val bmp = runCatching {
             r.setDataSource(path)
@@ -493,7 +495,7 @@ object Thumbs {
         runCatching { r.release() }
         // An empty file remembers "no picture", so the failed attempt is not repeated
         runCatching { cache.outputStream().use { o -> bmp?.compress(Bitmap.CompressFormat.JPEG, 82, o) } }
-        return bmp
+        return if (bmp == null) null else small() ?: bmp
     }
 }
 

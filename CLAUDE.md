@@ -20,6 +20,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - USB drives: many TVs do not list them in MediaStore, so `Library.videos` searches removable drives itself; `Facts` keeps length and height.
 - Background work (thumbnails, `Facts`) must wait while a video plays: the TV has one video chip. `onSlow` switches to mpv when ExoPlayer loses many pictures and `Slow` remembers the kind of video.
 - `TvHome.kt`: `TvFrame` is the focus look; `Remote` gives the focus back to the last card. `Sheet` ignores the OK press that opened it. TV player buttons: `TvButton` (can be hidden).
+- Smooth on TVs: read animated values only while drawing (`graphicsLayer {}`, `drawBehind {}`), never in composition; `profiles/pulse.txt` tells Android what to compile ahead. A fresh install runs uncompiled until the TV has been idle; `adb shell cmd package compile -m speed -f com.pulseplayer.app` does it at once.
 - Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
 - Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.

@@ -1,0 +1,7 @@
+HSPLcom/pulseplayer/app/**;->**(**)**
+Lcom/pulseplayer/app/**;
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+HSPLandroidx/compose/animation/**;->**(**)**
+HSPLandroidx/compose/ui/focus/**;->**(**)**
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/**;->**(**)**

@@ -112,10 +112,12 @@ private fun TvControls(p: PlayerActivity) {
             Spacer(Modifier.height(10.dp))
             TvSeekBar(p, Modifier.focusRequester(bar).focusProperties { down = play }) { label = "" }
             Spacer(Modifier.height(8.dp))
-            // Left: what you set. Right: what you do while watching. The bar above has the focus first, so left and right always seek.
+            // Play, then what you set; on the right the other videos. The bar above has the focus first, so left and right always seek.
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 val name: (String) -> Unit = { label = it }
                 @Composable fun button(b: TvButton, say: String = b.label, act: () -> Unit) { if (b.shown) TvIcon(b.icon, say, name, onClick = act) }
+                // Play is the very first button, and always stays
+                TvIcon(if (p.playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (p.playing) "Pause" else "Play", name, Modifier.focusRequester(play)) { p.togglePlay() }
                 button(TvButton.SUBTITLES) { p.openPanel(Panel.SUBTITLES) }
                 button(TvButton.STYLE) { p.openPanel(Panel.SUB_STYLE) }
                 button(TvButton.SOUND) { p.openPanel(Panel.AUDIO) }
@@ -124,8 +126,6 @@ private fun TvControls(p: PlayerActivity) {
                 if (p.list.size > 1) button(TvButton.QUEUE) { p.openPanel(Panel.QUEUE) }
                 button(TvButton.MORE) { p.openPanel(Panel.MORE) }
                 Text(label, Modifier.weight(1f).padding(horizontal = 12.dp), color = Color(0xCCFFFFFF), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 1)
-                // Play comes first, and always stays
-                TvIcon(if (p.playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (p.playing) "Pause" else "Play", name, Modifier.focusRequester(play)) { p.togglePlay() }
                 if (p.hasPrevious) button(TvButton.PREVIOUS) { p.skip(-1) }
                 if (p.hasNext) button(TvButton.NEXT) { p.skip(1) }
                 button(TvButton.RESTART) { p.restart() }
@@ -242,12 +242,12 @@ private fun subtitleStyleLines(changed: () -> Unit): List<Line> {
     fun row(label: String, value: String, change: (Int) -> Unit) = Line(label, value, step = { change(it); changed() }) { change(1); changed() }
     return listOf(
         row("Size", "${Prefs.subSize}%") { Prefs.subSize = (Prefs.subSize + it * 5).coerceIn(40, 300) },
+        row("Height from bottom", "${Prefs.subPosition}%") { Prefs.subPosition = (Prefs.subPosition + it).coerceIn(0, 90) },
         row("Font", Prefs.subFont) { Prefs.subFont = cycle(Fonts.names(), Prefs.subFont, it) },
         row("Bold", if (Prefs.subBold) "On" else "Off") { Prefs.subBold = !Prefs.subBold },
         row("Colour", subtitleColors.firstOrNull { it.second.toInt() == Prefs.subColor }?.first ?: "Custom") { Prefs.subColor = cycle(subtitleColors.map { c -> c.second.toInt() }, Prefs.subColor, it) },
         row("Edge", edgeNames[Prefs.subEdge]) { Prefs.subEdge = (Prefs.subEdge + it + 3) % 3 },
         row("Background", "${Prefs.subBackground}%") { Prefs.subBackground = (Prefs.subBackground + it * 10).coerceIn(0, 100) },
-        row("Height from bottom", "${Prefs.subPosition}%") { Prefs.subPosition = (Prefs.subPosition + it).coerceIn(0, 90) },
         row("Use the video's own style", if (Prefs.subOverride) "Off" else "On") { Prefs.subOverride = !Prefs.subOverride }
     )
 }

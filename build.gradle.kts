@@ -36,6 +36,7 @@ android {
             kotlin.directories.add("src")
             res.directories.add("res")
             assets.directories.add("assets")
+            baselineProfiles.directories.add("profiles") // what Android should compile ahead of time; slow TVs stutter without it
         }
     }
     signingConfigs {

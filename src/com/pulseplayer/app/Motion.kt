@@ -113,7 +113,8 @@ fun Modifier.press(shape: CornerBasedShape = RoundedCornerShape(0.dp), name: Str
     val down by source.collectIsPressedAsState()
     val size by animateFloatAsState(if (down) depth else 1f, Motion.quick(), label = "press")
     val t by animateFloatAsState(if (down) 1f else morph, Motion.quick(), label = "shape")
-    return graphicsLayer { scaleX = size; scaleY = size }.then(if (trim) Modifier.clip(Morph(shape, t)) else Modifier).combinedClickable(source, null, onClickLabel = name, onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
+    // Size and shape are read while drawing only: nothing is composed or laid out again during the movement
+    return graphicsLayer { scaleX = size; scaleY = size; if (trim) { this.shape = Morph(shape, t); clip = true } }.combinedClickable(source, null, onClickLabel = name, onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
 }
 
 /** Comes up into place once, one after another by [order]. It does not repeat when the list is scrolled back. */

@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -33,6 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -68,7 +68,8 @@ fun Focusable(
     val scale by animateFloatAsState(if (down) 0.96f else if (focused) grow else 1f, Motion.quick(), label = "focus")
     val t by animateFloatAsState(if (down) 1.2f else if (focused) 0.7f else 0f, Motion.quick(), label = "shape")
     val back by animateColorAsState(if (focused) focusedColor else color, Motion.quickFade(), label = "back")
-    Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale }.clip(Morph(shape, t)).background(back).combinedClickable(source, null, onLongClick = onHold, onClick = onClick)) { content(focused) }
+    // Everything that moves is read while drawing, so a TV does not compose the row again for every frame
+    Box(modifier.graphicsLayer { scaleX = scale; scaleY = scale; this.shape = Morph(shape, t); clip = true }.drawBehind { drawRect(back) }.combinedClickable(source, null, onLongClick = onHold, onClick = onClick)) { content(focused) }
 }
 
 @Composable
@@ -158,7 +159,9 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var spot by remember { mutableStateOf(Spot("", "")) }
-    val light: (Spot) -> Unit = { spot = it }
+    var next by remember { mutableStateOf(spot) }
+    val light = remember { { s: Spot -> next = s } }
+    LaunchedEffect(next) { if (spot.title.isNotEmpty()) kotlinx.coroutines.delay(140); spot = next } // not for every card on a long way
     var ask by remember { mutableStateOf<String?>(null) }
     ask?.let { HideDialog(it) { ask = null } }
     // The first card there is; a card that had the focus before wins
@@ -171,8 +174,9 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(48.dp, 26.dp, 48.dp, 0.dp).height(184.dp)) {
             Column(Modifier.weight(1f)) {
                 Brand(24.dp, 15.sp, Modifier.padding(bottom = 8.dp))
-                val turn = Motion.riseIn(); val leave = Motion.popOut(0.95f)
-                AnimatedContent(spot, transitionSpec = { turn togetherWith leave }, label = "spot") { spot ->
+                val turn = fadeIn(Motion.fade()); val leave = fadeOut(Motion.quickFade())
+                // No size animation: it cut off the story when that arrived later
+                AnimatedContent(spot, Modifier.fillMaxSize(), { (turn togetherWith leave) using null }, label = "spot") { spot ->
                     // Asked only when the focus rests here, not for every card on the way
                     var rests by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) { kotlinx.coroutines.delay(400); rests = true }
@@ -256,6 +260,7 @@ private fun TvRound(icon: Int, name: String, modifier: Modifier = Modifier, onCl
  * The frame of every card: the picture keeps its shape and grows, and a bright line runs around it with a little air.
  * The corners of line and picture have the same centre, so nothing is cut off.
  */
+private fun size2(whole: Float, line: Float) = whole - line
 @Composable
 private fun TvFrame(id: String, remote: Remote, target: String, modifier: Modifier, onHold: (() -> Unit)?, onFocus: () -> Unit, onClick: () -> Unit, text: @Composable ColumnScope.(Boolean) -> Unit, picture: @Composable BoxScope.() -> Unit) {
     val source = remember { MutableInteractionSource() }
@@ -270,7 +275,9 @@ private fun TvFrame(id: String, remote: Remote, target: String, modifier: Modifi
             .onPreviewKeyEvent { e -> if (e.key == Key.Menu && onHold != null) { if (e.type == KeyEventType.KeyUp) onHold(); true } else false }
             .combinedClickable(source, null, onLongClick = onHold, onClick = onClick)
     ) {
-        Box(Modifier.fillMaxWidth().border(2.5.dp, bright.copy(alpha = line.coerceIn(0f, 1f)), RoundedCornerShape(19.dp)).padding(5.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(14.dp)).background(Raised), content = picture)
+        Box(Modifier.fillMaxWidth().drawBehind {
+            if (line > 0f) { val w = 2.5.dp.toPx(); drawRoundRect(bright, androidx.compose.ui.geometry.Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size2(this.size.width, w), size2(this.size.height, w)), androidx.compose.ui.geometry.CornerRadius(18.dp.toPx()), androidx.compose.ui.graphics.drawscope.Stroke(w), line.coerceIn(0f, 1f)) }
+        }.padding(5.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(14.dp)).background(Raised), content = picture)
         Column(Modifier.padding(9.dp, 3.dp, 9.dp, 6.dp)) { text(on) }
     }
 }
@@ -518,6 +525,8 @@ private fun TvOptions(go: (Place) -> Unit) {
     var link by remember { mutableStateOf(false) }
     if (link) LinkDialog { link = false }
     fun onOff(v: Boolean) = if (v) "On" else "Off"
+    // Only for TVs that can change their rate at all
+    val rates = remember { @Suppress("DEPRECATION") (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.let { s -> val m = s.mode; s.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.map { Math.round(it.refreshRate) }.distinct().size } }
     Column(Modifier.fillMaxHeight().width(520.dp).padding(bottom = 26.dp).verticalScroll(rememberScrollState()).padding(48.dp, 30.dp, 0.dp, 10.dp), Arrangement.spacedBy(4.dp)) {
         Text("Settings", Modifier.padding(bottom = 10.dp), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
         OptionRow("Theme", themeNames[Prefs.theme], false, Modifier.focusRequester(focus), { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { Prefs.theme = (Prefs.theme + 1) % 3 }
@@ -533,7 +542,7 @@ private fun TvOptions(go: (Place) -> Unit) {
         OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { Prefs.seekStep = 10 }
         OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
-        OptionRow("Match the screen to the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
+        if (rates > 1) OptionRow("Match the screen to the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
         OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
         OptionRow("Open a video link", null, false) { link = true }
         OptionRow("Ratings and stories from IMDb", onOff(Prefs.filmInfo), false) { Prefs.filmInfo = !Prefs.filmInfo }
