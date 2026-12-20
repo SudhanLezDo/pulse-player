@@ -13,6 +13,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Picture size: the whole picture is the default everywhere; the phone player has a Picture size button and no zoom button (pinch).
 - `VideoFiles.kt`: rename / share / delete after holding a video (`VideoMenu` in `PhoneHome.kt`); subtitles and everything remembered about the video move along.
 - `Sheet` in `PhoneHome.kt` is the only popup: full-size window, only the card moves. Never animate the size of a dialog window, and close it with the function its content receives.
+- On phones the subtitle never moves when the controls show (normal height 12 %, just above the seek bar); only the TV lifts it.
 - Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

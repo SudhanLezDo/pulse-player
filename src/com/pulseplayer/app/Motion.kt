@@ -77,6 +77,10 @@ object Motion {
     @Composable fun sinkOut(): ExitTransition = slideOutVertically(quick()) { it / 2 } + fadeOut(quickFade())
     @Composable fun sideIn(): EnterTransition = slideInHorizontally(normal()) { it / 2 } + fadeIn(fade())
     @Composable fun sideOut(): ExitTransition = slideOutHorizontally(quick()) { it / 2 } + fadeOut(quickFade())
+    /** Large sheets travel their whole way in and out; they only fade at the edge, never in the middle of the screen. */
+    @Composable fun sheetIn(wide: Boolean): EnterTransition = (if (wide) slideInHorizontally(normal()) { it } else slideInVertically(normal()) { it }) + fadeIn(fade())
+    @Composable fun sheetOut(wide: Boolean): ExitTransition = (if (wide) slideOutHorizontally(leave()) { it } else slideOutVertically(leave()) { it }) + fadeOut(androidx.compose.animation.core.tween(120, 180))
+    private fun leave() = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(300, easing = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.7f, 1f))
     @Composable fun dropIn(): EnterTransition = slideInVertically(quick()) { -it } + scaleIn(quick(), 0.7f) + fadeIn(quickFade())
     @Composable fun liftOut(): ExitTransition = slideOutVertically(quick()) { -it } + fadeOut(quickFade())
 

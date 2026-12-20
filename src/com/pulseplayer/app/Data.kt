@@ -23,6 +23,8 @@ class App : Application() {
         BarStore.sp = getSharedPreferences("bars", MODE_PRIVATE)
         Seen.sp = getSharedPreferences("seen", MODE_PRIVATE)
         ZoomStore.renew()
+        // On phones the subtitle stays where it is when the controls come: just above the seek bar is free in both cases
+        if (!Prefs.sp.contains("subPosition") && !isTv(this)) Prefs.subPosition = 12
         Fonts.dir = File(filesDir, "fonts")
     }
 }

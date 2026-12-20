@@ -1,7 +1,7 @@
 {
-  "versionCode": 11,
-  "versionName": "0.3.7",
+  "versionCode": 12,
+  "versionName": "0.3.8",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "63ee5d15cd7a970de94e493fd64338f504cf2c75711649eeb39e12609bc97032",
-  "notes": "Hold any video to rename, share or delete it. The whole picture is the normal size. Softer volume swipe that stops at 100%. The subtitle frame follows every line and shows size and height."
+  "sha256": "7e49a5a6bfb2f256fa8ad9f27c6209146afd1316cfb76974ac3723a7b3408a7e",
+  "notes": "Subtitles stay in place when you pause. Smoother closing of the subtitle, sound and More panels. Also new since today: hold any video to rename, share or delete it."
 }

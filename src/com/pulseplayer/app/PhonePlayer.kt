@@ -66,12 +66,15 @@ fun PhonePlayer(p: PlayerActivity) {
     CompositionLocalProvider(LocalFrost provides p.frost) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight
-            val covered = p.screen == Screen.CONTROLS && !p.locked
-            LaunchedEffect(covered, wide) { p.liftSubtitles(if (!covered) 0f else if (wide) 0.31f else 0.16f) }
+            // The subtitle keeps its place, also while the controls are shown
             Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput("locked") { detectTapGestures { p.showLock() } } else Modifier.playerGestures(p)))
 
             if (longWait(p)) Waiting(Modifier.align(Alignment.Center), 76.dp)
-            val shown = p.screen == Screen.CONTROLS && !p.locked
+            val sheet = p.screen == Screen.PANEL || p.screen == Screen.ZOOM
+            // Closing a sheet: the buttons come back when it is out of their way, not through its glass
+            var leaving by remember { mutableStateOf(false) }
+            LaunchedEffect(sheet) { if (sheet) leaving = true else if (leaving) { kotlinx.coroutines.delay(230); leaving = false } }
+            val shown = p.screen == Screen.CONTROLS && !p.locked && !leaving
             AnimatedVisibility(shown && !p.scrubbing, enter = fadeIn(Motion.quickFade()), exit = fadeOut(Motion.quickFade())) { TopAndMiddle(p) }
             AnimatedVisibility(
                 (shown || p.scrubbing) && p.error == null, Modifier.align(Alignment.BottomCenter),
@@ -104,11 +107,10 @@ fun PhonePlayer(p: PlayerActivity) {
             Kept(p.message) { text, on -> AnimatedVisibility(on, Modifier.align(Alignment.TopCenter).safeArea().padding(top = 18.dp), enter = Motion.dropIn(), exit = Motion.liftOut()) { Notice(text) } }
 
             // A tap beside the sheet closes it
-            val sheet = p.screen == Screen.PANEL || p.screen == Screen.ZOOM
             if (sheet) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { if (p.panel == Panel.RESUME) p.back() else p.show(Screen.HIDDEN) } })
             AnimatedVisibility(
                 sheet, Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter),
-                enter = if (wide) Motion.sideIn() else Motion.riseIn(), exit = if (wide) Motion.sideOut() else Motion.sinkOut()
+                enter = Motion.sheetIn(wide), exit = Motion.sheetOut(wide)
             ) {
                 Column(
                     (if (wide) Modifier.fillMaxHeight().width(380.dp) else Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * 0.62f))
