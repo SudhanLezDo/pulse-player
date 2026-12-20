@@ -9,6 +9,12 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - `MainActivity.kt`: permission and start. `Data.kt`: settings, resume, zoom memory, fonts, file browsing. `Update.kt`: in-app update.
 - User's rules: the picture always stays centred (no panning); no engine names such as ExoPlayer or mpv in the interface (credits only); small, simple controls; transparent navigation bar; plain black or white background by theme, no gradients; settings without explanatory second lines; the player's seek bar stands alone, not in one panel with the buttons; speed lives in More.
 - `OnlineSubs.kt`: keyless subtitle search: title via Stremio's Cinemeta, subtitles via its OpenSubtitles v3 add-on (community service, can change). Saves `<video>.<lang>.srt` beside the video; falls back to app storage when the folder is read-only.
+- `FilmInfo.kt`: IMDb rating, year, story and episode names from Cinemeta (free, no key), cached a month, switch in the settings. IMDb's own API is paid.
+- Picture size: fill is the default on phones (whole picture when held upright); the phone player has a Picture size button and no zoom button (pinch).
+- Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
+- `Buttons.kt`: places of the phone player's buttons (`Layout`) and the drag and drop editor in the settings. New player buttons go into `Control`.
+- Sliders and the seek bar move only when the handle is grabbed (`Modifier.grabHandle`); never react to a touch elsewhere on the track.
+- Questions in dialogs are one short line, without explanations.
 - Zoom: 100% = size given by the picture shape; 25-400% in 1% steps, centred; saved per video or per folder.
 - Never add another FFmpeg-based library (e.g. nextlib): its `libavcodec.so` clashes with libmpv's. libmpv binaries are GPL-3.0: sharing the app publicly means sharing its source.
 - Test hardware: TCL 65Q6C (MT9653, Android 14) and Vu TV (MT9632, Android 11, 32-bit, 2 GB RAM; the weaker one).

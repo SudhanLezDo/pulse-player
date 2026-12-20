@@ -68,6 +68,7 @@ object Prefs {
     val hiddenFolders: List<String> get() = hidden.split('\n').filter { it.isNotEmpty() }
     fun hide(folder: String, on: Boolean) { hidden = (hiddenFolders - folder + (if (on) listOf(folder) else emptyList())).joinToString("\n") }
     fun isHidden(path: String) = hiddenFolders.any { path == it || path.startsWith("$it/") }
+    var buttons by Pref("buttons", "")          // places of the player's buttons, see Layout
     // Look
     var sortBy by Pref("sortBy", 1)              // 0 name, 1 date, 2 size, 3 length
     var sortDown by Pref("sortDown", true)
@@ -75,7 +76,10 @@ object Prefs {
     var folderView by Pref("folderView", 0)      // the same for folders
     var columns by Pref("columns", 2)            // in the grid
     var folderColumns by Pref("folderColumns", 2)
+    var episodeView by Pref("episodeView", 0)    // and for the episodes of a show
+    var episodeColumns by Pref("episodeColumns", 2)
     var showLeft by Pref("showLeft", true)       // time left instead of the length
+    var filmInfo by Pref("filmInfo", true)      // rating, year and story from the internet
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
 }
@@ -95,6 +99,7 @@ object Seen {
 class Series(val title: String, val episodes: List<VideoItem>) {
     /** Where to go on: the episode in progress, else the first one not finished. */
     val next: VideoItem get() = episodes.filter { Resume.get(it.path) != null }.maxByOrNull { Resume.get(it.path)!!.time } ?: episodes.firstOrNull { !Seen.finished(it.path) } ?: episodes.first()
+    val year: Int? get() = episodes.firstNotNullOfOrNull { it.name.year } ?: VideoName.parse(episodes.first().path.substringBeforeLast('/').substringAfterLast('/')).year
     val seasons get() = episodes.mapNotNull { it.name.season }.distinct().size
 }
 
@@ -134,10 +139,12 @@ object Resume {
 }
 
 enum class AspectMode(val label: String) {
-    /** Fills the screen when that cuts off only a little, otherwise shows the whole picture. */
-    AUTO("Automatic"),
+    /** Nothing chosen yet: fill the screen. Only when picture and screen lie across each other, or on a TV when much would be lost, the whole picture. */
+    AUTO(""),
     FIT("Whole picture"), CROP("Fill screen"), STRETCH("Stretch"), ORIGINAL("Original size"),
-    R16_9("16:9"), R4_3("4:3"), R21_9("21:9")
+    R16_9("16:9"), R4_3("4:3"), R21_9("21:9");
+
+    companion object { val choices = entries - AUTO }
 }
 
 /** Picture size, always centred: 100 % is the size given by the mode. */
@@ -295,14 +302,29 @@ object Library {
         .groupBy { it.name.title.lowercase() }.values.filter { it.size > 1 }
         .map { g -> Series(g.first().name.title, g.sortedWith(compareBy({ it.name.season }, { it.name.episode }))) }
 
-    fun list(dir: File): List<Entry> {
+    /** Folders (only those with videos somewhere inside) and videos. [known] = videos the system has indexed, which makes it quick. */
+    fun list(dir: File, known: Set<String> = emptySet()): List<Entry> {
         val all = dir.listFiles().orEmpty().filter { !it.name.startsWith(".") }
-        return all.filter { it.isDirectory && it.name != "Android" }.sortedWith(natural).map { Entry(it, true) } +
-            all.filter { it.isFile && isVideo(it) }.sortedWith(natural).map { Entry(it, false) }
+        return all.filter { it.isDirectory && it.name != "Android" && hasVideos(it, known) }.sortedWith(natural).map { Entry(it, true) } + videosIn(all)
+    }
+    private fun videosIn(files: List<File>) = files.filter { it.isFile && isVideo(it) }.sortedWith(natural).map { Entry(it, false) }
+
+    private fun hasVideos(dir: File, known: Set<String>): Boolean {
+        val start = dir.path + "/"
+        if (known.any { it.startsWith(start) }) return true
+        // Not indexed (some USB drives): look inside, but never for long
+        var left = 1500
+        fun look(d: File, deep: Int): Boolean {
+            val files = d.listFiles() ?: return false
+            left -= files.size
+            if (files.any { it.isFile && isVideo(it) }) return true
+            return deep > 0 && files.any { left > 0 && it.isDirectory && !it.name.startsWith(".") && look(it, deep - 1) }
+        }
+        return look(dir, 4)
     }
 
     fun siblings(path: String): List<String> =
-        File(path).parentFile?.let { d -> list(d).filter { !it.isDir }.map { it.file.path } }.orEmpty()
+        File(path).parentFile?.let { d -> videosIn(d.listFiles().orEmpty().filter { !it.name.startsWith(".") }).map { it.file.path } }.orEmpty()
 
     /** Every video the system knows about, newest first. */
     fun videos(ctx: Context): List<VideoItem> = runCatching {

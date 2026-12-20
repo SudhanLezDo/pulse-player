@@ -204,14 +204,16 @@ private fun TvShow(title: String, refresh: Int) {
     val s = rememberHomeData(refresh)?.series?.firstOrNull { it.title == title } ?: return
     val first = remember { FocusRequester() }
     val next = remember(s, refresh) { s.next }
+    val film = rememberFilm(s.title, remember(s) { s.year }, true)
     LaunchedEffect(Unit) { first.requestFocusSafely() }
     Column(Modifier.fillMaxSize()) {
         Text(s.title, Modifier.padding(48.dp, 30.dp, 48.dp, 0.dp), color = Paper, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", longTime(s.episodes.sumOf { it.duration })).joinToString(" · "), Modifier.padding(48.dp, 4.dp), color = Quiet, fontSize = 15.sp)
+        film?.let { FilmFacts(it, Modifier.padding(48.dp, 8.dp).widthIn(max = 760.dp)) }
         LazyVerticalGrid(GridCells.Fixed(4), contentPadding = PaddingValues(48.dp, 14.dp, 48.dp, 30.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             items(s.episodes, key = { it.path }) { v ->
                 val r = remember(refresh) { Resume.get(v.path) }
-                TvVideo(v.path, listOfNotNull(episodeText(v.name), longTime(v.duration), if (Seen.finished(v.path)) "Watched" else null).joinToString(" · "), r?.let { it.pos.toFloat() / it.dur } ?: 0f, if (v == next) Modifier.focusRequester(first) else Modifier, Modifier.fillMaxWidth()) {}
+                TvVideo(v.path, listOfNotNull(film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")?.let { "${v.name.episode}. $it" } ?: episodeText(v.name), longTime(v.duration), if (Seen.finished(v.path)) "Watched" else null).joinToString(" · "), r?.let { it.pos.toFloat() / it.dur } ?: 0f, if (v == next) Modifier.focusRequester(first) else Modifier, Modifier.fillMaxWidth()) {}
             }
         }
     }
@@ -219,7 +221,8 @@ private fun TvShow(title: String, refresh: Int) {
 
 @Composable
 private fun TvFolder(place: Place.Folder, refresh: Int, light: (Spot) -> Unit, go: (Place) -> Unit) {
-    val entries by produceState<List<Entry>?>(null, place, refresh) { value = withContext(Dispatchers.IO) { Library.list(place.dir) } }
+    val ctx = LocalContext.current
+    val entries by produceState<List<Entry>?>(null, place, refresh) { value = withContext(Dispatchers.IO) { Library.list(place.dir, Library.videos(ctx).map { it.path }.toSet()) } }
     val list = entries ?: return
     val first = remember(place) { FocusRequester() }
     LaunchedEffect(place) { if (list.isNotEmpty()) first.requestFocusSafely() }
@@ -269,6 +272,7 @@ private fun TvOptions(go: (Place) -> Unit) {
         OptionRow("Match the screen to the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
         OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
         OptionRow("Open a video link", null, false) { link = true }
+        OptionRow("Ratings and stories from IMDb", onOff(Prefs.filmInfo), false) { Prefs.filmInfo = !Prefs.filmInfo }
         OptionRow("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}", false) { go(Place.Hidden) }
         OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }, false) {
             scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }

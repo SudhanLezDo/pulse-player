@@ -1,7 +1,7 @@
 {
-  "versionCode": 7,
-  "versionName": "0.3.3",
+  "versionCode": 8,
+  "versionName": "0.3.4",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "0f308b70370c9324e3fd1f159c248ffcf90f74d745317306f978b09594731099",
-  "notes": "Films fill the screen from top to bottom, also when black bars are part of the file, with a Fill button in the player. Uses less battery while paused or locked. Fixes: double speed could get stuck, and Slide to unlock did not come back."
+  "sha256": "d2f3858850f692cc03a44b0920acefb3b55af438cff2e11299c2ddca698dc64c",
+  "notes": "IMDb rating, year and story for your series, with episode names and grid views. Arrange the player buttons yourself. Hold a subtitle to move and resize it. Videos fill the screen, sliders move only by their handle, the glass no longer flickers, and empty folders are hidden."
 }

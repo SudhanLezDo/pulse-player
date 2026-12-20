@@ -60,7 +60,7 @@ fun PhonePlayer(p: PlayerActivity) {
     val moving = p.playing || p.scrubbing
     // A still picture is copied once, and once more after a moment in case the frame was still on its way
     LaunchedEffect(glassVisible && p.inFront, Prefs.frosted, moving, if (moving) 0L else p.position, p.zoom, p.picture) {
-        p.frost.run(glassVisible && p.inFront, if (moving) 120 else 0)
+        p.frost.run(glassVisible && p.inFront, if (moving) VideoFrost.PACE else 0)
         if (glassVisible && p.inFront && !moving) { kotlinx.coroutines.delay(400); p.frost.run(true, 0) }
     }
     CompositionLocalProvider(LocalFrost provides p.frost) {
@@ -86,6 +86,18 @@ fun PhonePlayer(p: PlayerActivity) {
             }
             Kept(p.gauge) { (kind, v), on ->
                 AnimatedVisibility(on, Modifier.align(if (kind == Gauge.VOLUME) Alignment.CenterEnd else Alignment.CenterStart).safeArea().padding(22.dp), enter = Motion.popIn(0.6f), exit = Motion.popOut()) { GaugeBar(kind, v) }
+            }
+            AnimatedVisibility(p.editing, enter = Motion.popIn(0.92f), exit = fadeOut(Motion.quickFade())) {
+                Box(Modifier.fillMaxSize()) {
+                    val r = remember(Prefs.subPosition, Prefs.subSize, wide) { p.subtitleArea() }
+                    val d = androidx.compose.ui.platform.LocalDensity.current
+                    with(d) {
+                        Box(Modifier.offset(r.left.toDp(), r.top.toDp()).size(r.width().toDp(), r.height().toDp()).border(2.dp, Glow, RoundedCornerShape(16.dp)).background(Color(0x1FFFB877), RoundedCornerShape(16.dp)))
+                        Box(Modifier.offset(r.left.toDp(), (r.top.toDp() - 40.dp).coerceAtLeast(0.dp)).width(r.width().toDp()), contentAlignment = Alignment.Center) {
+                            Box(Modifier.clip(CircleShape).background(Glow).padding(14.dp, 5.dp)) { Rolling("${Prefs.subSize}%", Prefs.subSize.toFloat(), OnGlow, 14.sp) }
+                        }
+                    }
+                }
             }
             AnimatedVisibility(p.pinching, Modifier.align(Alignment.Center), enter = Motion.popIn(), exit = Motion.popOut()) {
                 Box(Modifier.pane(CircleShape).padding(horizontal = 24.dp, vertical = 10.dp)) { Rolling("${p.zoom.percent.roundToInt()}%", p.zoom.percent, Color.White, 28.sp) }
@@ -175,9 +187,7 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
             val detail = listOfNotNull(episodeText(name) ?: name.year?.toString(), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null).joinToString("  ·  ")
             if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
         }
-        if (p.list.size > 1) Tap(R.drawable.ic_view_list, "Videos in this folder") { p.openPanel(Panel.QUEUE) }
-        Tap(R.drawable.ic_subtitles, "Subtitles") { p.openPanel(Panel.SUBTITLES) }
-        Tap(R.drawable.ic_audiotrack, "Sound") { p.openPanel(Panel.AUDIO) }
+        remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
         Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
     }
     if (!p.buffering) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
@@ -199,47 +209,49 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
 @Composable
 private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
     val at = p.seekTarget ?: p.position
+    val places = remember(Prefs.buttons) { Layout.all() }
     Column(Modifier.safeArea().padding(horizontal = if (wide) 30.dp else 14.dp, vertical = 8.dp).fillMaxWidth()) {
         if (p.scrubbing) SeekPreview(p, if (wide) 190.dp else 150.dp, Modifier.padding(horizontal = 44.dp).padding(bottom = 6.dp))
         AnimatedVisibility(full, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Round { Tap(R.drawable.ic_lock_open, "Lock the screen", size = 19.dp) { p.lock(true) } }
-                Round { Tap(R.drawable.ic_screen_rotation, "Rotate", size = 19.dp) { p.rotate() } }
+                places.getValue(Zone.LEFT).forEach { ControlButton(p, it, round = true) }
                 Spacer(Modifier.weight(1f))
-                if (p.canShrink) Round { Tap(R.drawable.ic_picture_in_picture_alt, "Small window", size = 19.dp) { p.shrink() } }
-                Round { Tap(R.drawable.ic_aspect_ratio, if (p.filling) "Show the whole picture" else "Fill the screen", size = 19.dp, tint = if (p.filling) Glow else Color.White) { p.toggleFill() } }
-                Round { Label("${p.zoom.percent.roundToInt()}%", p.zoom.percent, "Zoom", p.zoom.percent != 100f) { p.openPanel(Panel.SHAPE) } }
+                places.getValue(Zone.RIGHT).forEach { ControlButton(p, it, round = true) }
             }
         }
         // The seek bar stands alone at the bottom, without a panel around it
         Row(verticalAlignment = Alignment.CenterVertically) {
             Time(formatTime(at))
-            Box(Modifier.weight(1f).padding(horizontal = 12.dp).height(40.dp).pointerInput(Unit) {
-                awaitEachGesture {
-                    var x = awaitFirstDown().also { it.consume() }.position.x
-                    do {
-                        p.scrubTo((p.duration * (x / size.width).coerceIn(0f, 1f)).toLong())
-                        val e = awaitPointerEvent()
-                        e.changes.forEach { it.consume() }
-                        x = e.changes.first().position.x
-                    } while (e.changes.any { it.pressed })
-                    p.endScrub()
-                }
-            }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering) }
+            Box(Modifier.weight(1f).padding(horizontal = 12.dp).height(40.dp).grabHandle("seek", { if (p.duration > 0) ((p.seekTarget ?: p.position).toFloat() / p.duration).coerceIn(0f, 1f) else 0f }, { if (!it && p.scrubbing) p.endScrub() }) {
+                p.scrubTo((p.duration * it).toLong())
+            }.pointerInput("rest") { detectTapGestures { p.wake() } }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering) }
             Box(Modifier.press(CircleShape, "Time left or length") { Prefs.showLeft = !Prefs.showLeft }.padding(4.dp, 8.dp)) { Time(if (p.duration <= 0) (if (p.buffering) "" else "Live") else if (Prefs.showLeft) "-" + formatTime(p.duration - at) else formatTime(p.duration)) }
         }
     }
 }
 
+/** Buttons that make no sense right now (no other episode, no small window) are left out. */
+private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; else -> true }
+private fun act(p: PlayerActivity, c: Control) = when (c) {
+    Control.QUEUE -> p.openPanel(Panel.QUEUE)
+    Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
+    Control.SOUND -> p.openPanel(Panel.AUDIO)
+    Control.LOCK -> p.lock(true)
+    Control.ROTATE -> p.rotate()
+    Control.WINDOW -> p.shrink()
+    Control.SIZE -> p.openPanel(Panel.SHAPE)
+    Control.SPEED, Control.SLEEP -> p.openPanel(Panel.MORE)
+    Control.RESTART -> { p.restart(); p.show(Screen.HIDDEN) }
+}
+@Composable
+private fun ControlButton(p: PlayerActivity, c: Control, round: Boolean) {
+    if (!usable(p, c)) return
+    if (round) Round { Tap(c.icon, c.label, size = 19.dp) { act(p, c) } } else Tap(c.icon, c.label) { act(p, c) }
+}
+
 @Composable private fun Round(content: @Composable () -> Unit) = Box(Modifier.pane(CircleShape)) { content() }
 
 @Composable private fun Time(t: String) = Text(t, color = Color(0xE6FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-@Composable private fun Label(text: String, value: Float, name: String, changed: Boolean, onClick: () -> Unit) =
-    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 62.dp).press(CircleShape, name, 0.88f, onClick = onClick), contentAlignment = Alignment.Center) {
-        val ink by animateColorAsState(if (changed) Glow else Color.White, Motion.fade(), label = "ink")
-        Rolling(text, value, ink, 14.sp)
-    }
-
 /** Slim column that fills up; past 100 % the extra loudness is drawn in the accent colour. */
 @Composable
 private fun GaugeBar(kind: Gauge, v: Int) {
@@ -305,7 +317,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (tabs.any { it.first == panel }) Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
             tabs.forEach { (to, name) -> Chip(name, panel == to) { if (to == Panel.SUB_SEARCH) p.findSubtitles() else p.openPanel(to) } }
-        } else Text(if (panel == Panel.SHAPE) "Zoom and size" else panel.title, Modifier.weight(1f).padding(start = 4.dp), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        } else Text(panel.title, Modifier.weight(1f).padding(start = 4.dp), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         if (panel != Panel.RESUME) Tap(R.drawable.ic_close, "Close", size = 20.dp) { p.show(Screen.HIDDEN) }
     }
     LazyColumn(Modifier.weight(1f, fill = false)) {
@@ -315,16 +327,13 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 Choice("Start from the beginning", false) { p.answerResume(false) }
             }
             Panel.SHAPE -> item {
-                SliderLine("Zoom, always centred", "${p.zoom.percent.roundToInt()}%", p.zoom.percent, 25f..400f, 100f) { v ->
-                    p.changeZoom(p.zoom.copy(percent = if (abs(v - 100) < 4) 100f else v.roundToInt().toFloat())) // easy to find 100 again
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                    AspectMode.choices.forEach { m -> Chip(m.label, p.shape == m) { p.changeZoom(Zoom(m)) } }
                 }
-                ChipRow {
-                    Chip("− 1", false) { p.changeZoom(p.zoom.copy(percent = p.zoom.percent - 1)) }; Chip("+ 1", false) { p.changeZoom(p.zoom.copy(percent = p.zoom.percent + 1)) }
-                    Chip("Reset", false) { p.changeZoom(Zoom()) }
+                androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                    if (p.zoom.percent != 100f) Chip("Undo zoom (${p.zoom.percent.roundToInt()}%)", false) { p.changeZoom(p.zoom.copy(percent = 100f)) }
                     if (p.isLocal) Chip("Use for whole folder", false) { p.zoomForFolder() }
                 }
-                Text("Picture size", Modifier.padding(top = 10.dp), color = Quiet, fontSize = 13.sp)
-                ChipRow { AspectMode.entries.forEach { m -> Chip(m.label, p.zoom.mode == m) { p.changeZoom(Zoom(m)) } } }
             }
             Panel.AUDIO -> {
                 items(p.tracks.filter { it.type == TrackType.AUDIO }) { t -> Choice(t.label, t.selected) { p.select(TrackType.AUDIO, t.id) } }
@@ -351,6 +360,15 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 }
             }
             Panel.MORE -> item {
+                // Buttons that were moved out of the player; speed and sleep timer are below anyway
+                val rest = Layout.of(Zone.MENU).filter { it != Control.SPEED && it != Control.SLEEP && usable(p, it) }
+                if (rest.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                    rest.forEach { c ->
+                        Row(Modifier.press(CircleShape, c.label) { act(p, c) }.background(palette.chip).padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(painterResource(c.icon), null, Modifier.size(19.dp), tint = Color.White); Text(c.label, Modifier.padding(start = 8.dp), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
                 SliderLine("Speed", speedText(p.speed), p.speed, 0.25f..3f, 1f) { v -> p.changeSpeed((v * 20).roundToInt() / 20f) }
                 ChipRow { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).forEach { v -> Chip(speedText(v), abs(v - p.speed) < 0.01f) { p.changeSpeed(v) } } }
                 Spacer(Modifier.height(10.dp))
@@ -359,7 +377,6 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     Chip("Off", p.sleep == 0) { p.sleepIn(0) }; Chip("After this video", p.sleep < 0) { p.sleepIn(-1) }
                     listOf(15, 30, 45, 60).forEach { m -> Chip("$m min", p.sleep == m) { p.sleepIn(m) } }
                 }
-                Choice("Start from the beginning", false) { p.restart(); p.show(Screen.HIDDEN) }
                 Choice("Play the next video automatically", Prefs.autoNext) { Prefs.autoNext = !Prefs.autoNext }
                 Choice("Picture or sound problem?", false, "Try another way to play this video") { p.switchEngine(); p.show(Screen.HIDDEN) }
             }
@@ -414,16 +431,16 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
 // ---------------------------------------------------------------- gestures
 
 /**
- * Tap: controls. Hold: double speed. Double tap: skip at the sides, pause in the middle. Two fingers: zoom, always from the centre.
+ * Tap: controls. Hold: double speed, or on a subtitle: select it, then drag moves and two fingers resize it. Double tap: skip at the sides, pause in the middle. Two fingers: zoom, always from the centre.
  * One finger: sideways seeks with a live picture, up / down is brightness (left half) or volume (right half).
  */
 private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
     .pointerInput("taps") {
         detectTapGestures(
-            onTap = { p.show(if (p.screen == Screen.HIDDEN) Screen.CONTROLS else Screen.HIDDEN) },
+            onTap = { o -> if (p.editing) { if (!p.onSubtitle(o.x, o.y)) p.editSubtitle(false) } else p.show(if (p.screen == Screen.HIDDEN) Screen.CONTROLS else Screen.HIDDEN) },
             onLongPress = { }, // only so that a long press is not taken for a tap; the hold itself is below
             onDoubleTap = { o ->
-                when {
+                if (p.editing) { if (!p.onSubtitle(o.x, o.y)) p.editSubtitle(false) } else when {
                     o.x < size.width / 3f -> p.jump(-1)
                     o.x > size.width * 2 / 3f -> p.jump(1)
                     else -> p.togglePlay()
@@ -434,11 +451,13 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
     .pointerInput("moves") {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.isConsumed) return@awaitEachGesture // a button or the seek bar has it
             // Swipes from the very edge belong to the system (back, status bar)
             val edge = 24.dp.toPx()
             val usable = down.position.x > edge && down.position.x < size.width - edge && down.position.y > edge
             var axis = 0 // 1 seek, 2 volume or brightness
             var tried = false // the hold is tried once per touch
+            var low = Prefs.subPosition.toFloat(); var size2 = Prefs.subSize.toFloat()
             var raw = p.zoom.percent
             val from = p.position
             val right = down.position.x > size.width / 2f
@@ -446,12 +465,18 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
             try {
                 while (true) {
                     // Holding still starts double speed. Start and end live in this one place, so it can never get stuck.
-                    val waiting = !tried && axis == 0 && !p.pinching && usable
+                    val waiting = !tried && !p.editing && axis == 0 && !p.pinching && usable
                     val left = 450 - (android.os.SystemClock.uptimeMillis() - down.uptimeMillis)
                     val ev = if (!waiting) awaitPointerEvent() else if (left > 0) withTimeoutOrNull(left) { awaitPointerEvent() } else null
-                    if (ev == null) { tried = true; if (p.screen != Screen.PANEL) p.hold(true); continue }
+                    if (ev == null) { tried = true; if (p.onSubtitle(down.position.x, down.position.y)) p.editSubtitle(true) else if (p.screen != Screen.PANEL) p.hold(true); continue }
                     val fingers = ev.changes.filter { it.pressed }
                     if (fingers.isEmpty()) break
+                    if (p.editing) { // the fingers belong to the subtitle, not to the video
+                        if (fingers.size >= 2) { size2 *= ev.calculateZoom(); p.resizeSubtitle(size2.roundToInt()) }
+                        else { low -= (fingers[0].position.y - fingers[0].previousPosition.y) / size.height * 100; if (kotlin.math.abs(fingers[0].position.y - down.position.y) > viewConfiguration.touchSlop) p.moveSubtitle(low.roundToInt()) }
+                        ev.changes.forEach { if (it.position != it.previousPosition) it.consume() }
+                        continue
+                    }
                     if (fingers.size >= 2 && axis == 0) {
                         p.pinching = true
                         raw = (raw * ev.calculateZoom()).coerceIn(Zoom.MIN, Zoom.MAX)

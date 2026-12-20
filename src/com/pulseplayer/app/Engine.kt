@@ -71,6 +71,10 @@ interface Engine {
     fun setAudioDelay(ms: Long)
     fun select(type: TrackType, id: String?)
     fun applySubtitleStyle()
+    /** Lines of subtitle on the screen now, 0 = none. */
+    val subtitleLines: Int
+    /** While on, the last line stays visible through pauses in the dialogue, so there is something to look at while moving it. */
+    fun keepSubtitle(on: Boolean) {}
     /** Keeps subtitles at least this far (share of the height) from the bottom, so controls never cover them. */
     fun liftSubtitles(share: Float)
     fun place(p: Picture)
@@ -122,7 +126,12 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
             override fun onVideoSizeChanged(v: VideoSize) {
                 if (v.width > 0) listener.onVideo(v.width * v.pixelWidthHeightRatio, v.height.toFloat(), player.videoFormat?.frameRate ?: 0f)
             }
-            override fun onCues(g: CueGroup) = subs.setCues(g.cues)
+            override fun onCues(g: CueGroup) {
+                real = g.cues
+                if (keep && g.cues.isEmpty()) return
+                subs.setCues(g.cues)
+                subtitleLines = g.cues.sumOf { c -> c.text?.count { it == '\n' }?.plus(1) ?: 0 }
+            }
             override fun onAudioSessionIdChanged(id: Int) { enhancer?.release(); enhancer = null; setBoost(boost) }
             override fun onPlayerError(e: PlaybackException) = fail(e.errorCodeName)
             override fun onTracksChanged(t: Tracks) {
@@ -135,6 +144,7 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
             }
         })
         applySubtitleStyle()
+        subs.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) subs.post { applySubtitleStyle() } }
     }
 
     private fun fail(message: String) {
@@ -224,6 +234,10 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
     }
 
     private var lift = 0f
+    override var subtitleLines = 0; private set
+    private var keep = false
+    private var real: List<androidx.media3.common.text.Cue> = emptyList()
+    override fun keepSubtitle(on: Boolean) { keep = on; if (!on) { subs.setCues(real); if (real.isEmpty()) subtitleLines = 0 } }
     override fun applySubtitleStyle() { styleSubtitles(subs); liftSubtitles(lift) }
     override fun liftSubtitles(share: Float) { lift = share; subs.setBottomPaddingFraction(maxOf(share, Prefs.subPosition / 100f)) }
 
@@ -257,7 +271,8 @@ fun styleSubtitles(subs: SubtitleView) {
     subs.setApplyEmbeddedStyles(!Prefs.subOverride)
     subs.setApplyEmbeddedFontSizes(!Prefs.subOverride)
     subs.setStyle(CaptionStyleCompat(Prefs.subColor, bg, Color.TRANSPARENT, edge, Color.BLACK, Fonts.typeface(Prefs.subFont, Prefs.subBold)))
-    subs.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * Prefs.subSize / 100f)
+    val short = if (subs.height > 0) minOf(subs.width, subs.height).toFloat() / subs.height else 1f
+    subs.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * Prefs.subSize / 100f * short)
     subs.setBottomPaddingFraction(Prefs.subPosition / 100f)
 }
 
@@ -300,6 +315,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     override var playing = true; private set
     override var buffering = true; private set
     override var settled = true; private set
+    override val subtitleLines get() = (mpv.getPropertyString("sub-text") ?: "").trim().let { t -> if (t.isEmpty()) 0 else t.count { it == '\n' } + 1 }
     override var tracks: List<Track> = emptyList(); private set
 
     init {

@@ -1,0 +1,73 @@
+package com.pulseplayer.app
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+/** What the internet knows about a film or show. [episodes]: "season:episode" to its name. */
+class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>)
+
+/**
+ * IMDb rating, year and story from Cinemeta, the free service that also names films for the subtitle search.
+ * Asked only when a page with the information is opened, then kept on the device for a month. Can be switched off.
+ */
+object FilmInfo {
+    private const val DAY = 24 * 3600_000L
+
+    private fun file(ctx: Context, key: String): File {
+        val id = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        return File(File(ctx.filesDir, "films").apply { mkdirs() }, id)
+    }
+
+    suspend fun get(ctx: Context, title: String, year: Int?, series: Boolean): Film? = withContext(Dispatchers.IO) {
+        val f = file(ctx, "$series|${title.lowercase()}|$year")
+        val age = System.currentTimeMillis() - f.lastModified()
+        // An empty file means "not known"; that is asked again after a few days
+        if (f.exists() && age < (if (f.length() == 0L) 3 else 30) * DAY) return@withContext read(f)
+        try {
+            val m = OnlineSubs.lookup(title, series, year)
+            if (m == null) { f.writeText(""); return@withContext null }
+            val meta = OnlineSubs.get("${OnlineSubs.TITLES}/meta/${if (series) "series" else "movie"}/${m.id}.json").getJSONObject("meta")
+            f.writeText(short(meta).toString())
+            read(f)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { if (f.exists()) read(f) else null } // offline: the old answer is better than none
+    }
+
+    private fun JSONObject.text(key: String) = optString(key).takeIf { it != "null" }.orEmpty().trim()
+
+    /** Only what is shown; the full answer is many times larger. */
+    private fun short(m: JSONObject): JSONObject {
+        val names = JSONObject()
+        val v = m.optJSONArray("videos") ?: JSONArray()
+        for (i in 0 until v.length()) v.getJSONObject(i).let { e ->
+            val name = e.text("name").ifEmpty { e.text("title") }
+            if (name.isNotEmpty()) names.put("${e.optInt("season")}:${if (e.has("episode")) e.optInt("episode") else e.optInt("number")}", name)
+        }
+        val g = m.optJSONArray("genres") ?: m.optJSONArray("genre") ?: JSONArray()
+        return JSONObject().put("year", m.text("releaseInfo").ifEmpty { m.text("year") }.trimEnd('–', '-')).put("rating", m.text("imdbRating"))
+            .put("genres", (0 until minOf(g.length(), 3)).joinToString(", ") { g.getString(it) }).put("about", m.text("description")).put("episodes", names)
+    }
+
+    private fun read(f: File): Film? = runCatching {
+        val j = JSONObject(f.readText())
+        val e = j.getJSONObject("episodes")
+        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) })
+    }.getOrNull()
+}
+
+@Composable
+fun rememberFilm(title: String, year: Int?, series: Boolean): Film? {
+    val ctx = LocalContext.current
+    val on = Prefs.filmInfo
+    val film by produceState<Film?>(null, title, year, on) { value = if (on) FilmInfo.get(ctx, title, year, series) else null }
+    return film
+}

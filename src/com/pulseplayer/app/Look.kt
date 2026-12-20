@@ -236,11 +236,25 @@ fun Modifier.behindGlass(layer: GraphicsLayer): Modifier = drawWithContent {
 
 /**
  * The video is drawn by the display hardware, so Compose cannot blur it. A tiny copy of the picture (64 pixels wide) is
- * taken a few times a second while controls are visible; stretched, it is the frosted glass and costs almost nothing.
+ * taken now and then while controls are visible; stretched, it is the frosted glass. Each copy melts slowly into the next:
+ * following every frame would make the glass flicker.
  */
 class VideoFrost : FrostSource {
     override val overVideo = true
     private var image by mutableStateOf<ImageBitmap?>(null)
+    private var before: ImageBitmap? = null
+    private var mix by mutableFloatStateOf(1f)
+    private val melt = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = MELT; interpolator = android.view.animation.LinearInterpolator()
+        addUpdateListener { mix = it.animatedValue as Float }
+    }
+    private fun show(next: ImageBitmap) {
+        melt.cancel()
+        before = image
+        image = next
+        if (before != null) { mix = 0f; melt.start() } else mix = 1f
+    }
+    companion object { private const val MELT = 800L; const val PACE = 900L }
     private var screen by mutableStateOf(Size.Zero)
     private var engine: Engine? = null
     private var every = 0L
@@ -249,7 +263,7 @@ class VideoFrost : FrostSource {
     private val worker = Handler(thread.looper)
     private val saturate = ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(1.15f) })
 
-    fun follow(e: Engine?) { engine = e; image = null }
+    fun follow(e: Engine?) { engine = e; melt.cancel(); before = null; image = null }
 
     /** [interval] 0 = one copy only, for TVs with little to spare. */
     fun run(visible: Boolean, interval: Long) {
@@ -280,7 +294,7 @@ class VideoFrost : FrostSource {
                     }
                     soften(mini)
                     val done = mini.asImageBitmap()
-                    main.post { image = done; screen = around }
+                    main.post { if (engine != null) { screen = around; show(done) } }
                 }, worker)
             }
             if (every > 0) main.postDelayed(this, every)
@@ -306,14 +320,14 @@ class VideoFrost : FrostSource {
 
     override fun DrawScope.paint(at: Offset, blur: GraphicsLayer): Boolean {
         val img = image ?: return false
-        drawImage(
-            img, dstOffset = IntOffset(-at.x.toInt(), -at.y.toInt()), dstSize = IntSize(screen.width.toInt(), screen.height.toInt()),
-            filterQuality = FilterQuality.Medium, colorFilter = saturate
-        )
+        val place = IntOffset(-at.x.toInt(), -at.y.toInt()); val area = IntSize(screen.width.toInt(), screen.height.toInt())
+        val t = mix
+        if (t < 1f) before?.let { drawImage(it, dstOffset = place, dstSize = area, filterQuality = FilterQuality.Medium, colorFilter = saturate) }
+        drawImage(img, dstOffset = place, dstSize = area, alpha = t, filterQuality = FilterQuality.Medium, colorFilter = saturate)
         return true
     }
 
-    fun stop() { main.removeCallbacks(copy); thread.quitSafely() }
+    fun stop() { melt.cancel(); main.removeCallbacks(copy); thread.quitSafely() }
 }
 
 // ---------------------------------------------------------------- pictures
@@ -560,25 +574,44 @@ fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark:
     }
 }
 
+/**
+ * Reports a drag only when it begins on the handle, so a stray touch or a scroll never changes a value.
+ * [at] is the handle's place from 0 to 1; [move] gets the new one, and the finger keeps its distance to the handle.
+ */
+@Composable
+fun Modifier.grabHandle(key: Any?, at: () -> Float, held: (Boolean) -> Unit, move: (Float) -> Unit): Modifier {
+    val place by rememberUpdatedState(at); val hold by rememberUpdatedState(held); val go by rememberUpdatedState(move)
+    return pointerInput(key) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val handle = place() * size.width
+            if (kotlin.math.abs(down.position.x - handle) > 30.dp.toPx()) return@awaitEachGesture
+            hold(true)
+            try {
+                var sure = false
+                while (true) {
+                    val e = awaitPointerEvent()
+                    val c = e.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!c.pressed) break
+                    val dx = c.position.x - down.position.x; val dy = c.position.y - down.position.y
+                    if (!sure) {
+                        if (c.isConsumed) break
+                        if (kotlin.math.abs(dy) > viewConfiguration.touchSlop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) break // scrolling
+                        if (kotlin.math.abs(dx) > viewConfiguration.touchSlop / 2) sure = true
+                    }
+                    if (sure) { c.consume(); go(((handle + dx) / size.width).coerceIn(0f, 1f)) }
+                }
+            } finally { hold(false) }
+        }
+    }
+}
+
 /** Touch slider. [mark] shows a special value such as 100 %. */
 @Composable
 fun TouchSlider(value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier = Modifier, mark: Float? = null, onChange: (Float) -> Unit) {
-    val change by rememberUpdatedState(onChange)
     var held by remember { mutableStateOf(false) }
     val span = range.endInclusive - range.start
-    Box(modifier.height(44.dp).pointerInput(range) {
-        awaitEachGesture {
-            var x = awaitFirstDown().also { it.consume() }.position.x
-            held = true
-            do {
-                change(range.start + span * (x / size.width).coerceIn(0f, 1f))
-                val e = awaitPointerEvent()
-                e.changes.forEach { it.consume() }
-                x = e.changes.first().position.x
-            } while (e.changes.any { it.pressed })
-            held = false
-        }
-    }, contentAlignment = Alignment.Center) {
+    Box(modifier.height(44.dp).grabHandle(range, { ((value - range.start) / span).coerceIn(0f, 1f) }, { held = it }) { onChange(range.start + span * it) }, contentAlignment = Alignment.Center) {
         // Jumps (chips, reset) glide; a dragging finger is followed directly
         val glide by androidx.compose.animation.core.animateFloatAsState((value - range.start) / span, if (held) androidx.compose.animation.core.snap() else Motion.normal(), label = "slider")
         Track(glide, held, mark = mark?.let { (it - range.start) / span }, bold = true)

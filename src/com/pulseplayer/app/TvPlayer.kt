@@ -155,7 +155,7 @@ private fun TvZoom(p: PlayerActivity) = Row(
 ) {
     Rolling("${p.zoom.percent.roundToInt()}%", p.zoom.percent, Glow, 30.sp, modifier = Modifier.width(92.dp))
     Column {
-        Text(p.zoom.mode.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text(p.shape.label, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         Text("▲▼ Zoom   ◀▶ Picture size   Menu Reset   OK Done", color = Color(0xB3FFFFFF), fontSize = 12.sp)
     }
 }
@@ -213,7 +213,7 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
         Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 10) }) { p.changeBoost(100) },
         if (p.audioDelaySupported) Line("Timing", delayText(p.audioDelay), step = { p.changeAudioDelay(p.audioDelay + it * 50) }) { p.changeAudioDelay(0) } else null
     )
-    Panel.SHAPE -> AspectMode.entries.map { m -> Line(m.label, selected = p.zoom.mode == m) { p.changeZoom(Zoom(m)) } } + listOfNotNull(
+    Panel.SHAPE -> AspectMode.choices.map { m -> Line(m.label, selected = p.shape == m) { p.changeZoom(Zoom(m)) } } + listOfNotNull(
         Line("Zoom", "${p.zoom.percent.roundToInt()}%", step = { p.changeZoom(p.zoom.copy(percent = p.zoom.percent + it)) }) { p.show(Screen.ZOOM) },
         if (p.isLocal) Line("Use for the whole folder") { p.zoomForFolder() } else null, Line("Reset") { p.changeZoom(Zoom()) }
     )

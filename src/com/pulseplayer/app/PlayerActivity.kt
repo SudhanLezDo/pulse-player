@@ -176,7 +176,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         hasPrevious = at > 0
         hasNext = at >= 0 && at < list.lastIndex
         zoom = ZoomStore.get(path)
-        newSubtitle = null
+        newSubtitle = null; editing = false
         OnlineSubs.reset(path, title)
         subDelay = 0; audioDelay = 0; error = null; startedOnMpv = false
         videoW = 0f; videoH = 0f; picture = null
@@ -291,8 +291,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     // ---- picture
     private var bars = Bars()
-    /** What Automatic has decided; shown by the button in the player. */
-    var filling by mutableStateOf(false); private set
+    /** The size in use, also when it was not chosen by hand. */
+    var shape by mutableStateOf(AspectMode.CROP); private set
     private fun base(): Pair<Float, Float>? {
         val vw = root.width.toFloat(); val vh = root.height.toFloat()
         if (videoW <= 0 || videoH <= 0 || vw <= 0 || vh <= 0) return null
@@ -303,8 +303,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         fun whole(film: Pair<Float, Float>) = film.first / sx to film.second / sy
         fun cover() = if (vw / vh > a) vw to vw / a else vh * a to vh
         val lost = 1 - minOf(a, vw / vh) / maxOf(a, vw / vh) // share that is cut off when the screen is filled
-        val mode = if (zoom.mode == AspectMode.AUTO) (if (lost <= 0.13f) AspectMode.CROP else AspectMode.FIT) else zoom.mode
-        filling = mode == AspectMode.CROP
+        val mode = if (zoom.mode == AspectMode.AUTO) (if (if (isTv) lost <= 0.13f else (vw > vh) == (a > 1f)) AspectMode.CROP else AspectMode.FIT) else zoom.mode
+        shape = mode
         return when (mode) {
             AspectMode.CROP -> whole(cover())
             AspectMode.STRETCH -> whole(vw to vh)
@@ -329,11 +329,30 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         place()
         if (save) saveZoom()
     }
-    /** One tap: fill the screen, or show the whole picture. */
-    fun toggleFill() { val to = if (filling) AspectMode.FIT else AspectMode.CROP; changeZoom(Zoom(to)); toast(to.label) }
     fun saveZoom() = ZoomStore.save(uri, zoom)
     fun zoomForFolder() { ZoomStore.saveForFolder(uri, zoom); toast("Saved for every video in this folder") }
     val isLocal get() = uri.startsWith("/")
+
+    // ---- the subtitle can be held, then moved and resized with the fingers
+    var editing by mutableStateOf(false); private set
+    private var subLines = 1
+    /** Where the subtitle is, in pixels of the screen. A little larger than the text, so it is easy to hit. */
+    fun subtitleArea(): android.graphics.RectF {
+        val w = root.width.toFloat(); val h = root.height.toFloat()
+        val line = minOf(w, h) * 0.0533f * Prefs.subSize / 100f * 1.3f
+        val low = h * (1 - Prefs.subPosition / 100f) + line * 0.25f
+        return android.graphics.RectF(w * 0.14f, low - line * (subLines + 0.5f), w * 0.86f, low)
+    }
+    fun onSubtitle(x: Float, y: Float): Boolean {
+        val lines = engine?.subtitleLines ?: 0
+        if (editing) { if (lines > 0) subLines = lines; return subtitleArea().contains(x, y) }
+        if (lines == 0 || screen != Screen.HIDDEN) return false
+        subLines = lines
+        return subtitleArea().contains(x, y)
+    }
+    fun editSubtitle(on: Boolean) { if (editing == on) return; editing = on; engine?.keepSubtitle(on); if (on) { screen = Screen.HIDDEN; buzz() } }
+    fun moveSubtitle(percent: Int) { val v = percent.coerceIn(0, 85); if (v != Prefs.subPosition) { Prefs.subPosition = v; subtitleStyleChanged() } }
+    fun resizeSubtitle(percent: Int) { val v = percent.coerceIn(50, 300); if (v != Prefs.subSize) { if ((v > 100) != (Prefs.subSize > 100)) buzz(); Prefs.subSize = v; subtitleStyleChanged() } }
 
     // ---- extras
     private val sleepNow = Runnable { engine?.setPlaying(false); saveProgress(); finish() }
@@ -496,6 +515,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun back() {
         when {
             locked -> showLock()
+            editing -> editSubtitle(false)
             isTv && screen == Screen.PANEL && (panel == Panel.SUB_STYLE || panel == Panel.SUB_SEARCH) -> openPanel(Panel.SUBTITLES)
             screen == Screen.PANEL && panel == Panel.RESUME -> finish()
             screen == Screen.PANEL -> show(Screen.CONTROLS)
@@ -567,8 +587,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 val d = if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
                 if (r == 0) {
-                    val all = AspectMode.entries
-                    changeZoom(zoom.copy(mode = all[(zoom.mode.ordinal + d + all.size) % all.size]))
+                    changeZoom(zoom.copy(mode = cycle(AspectMode.choices, shape, d)))
                 }
             }
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_TV_ZOOM_MODE -> if (r == 0) changeZoom(Zoom())

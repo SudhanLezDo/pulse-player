@@ -49,7 +49,7 @@ data class VideoName(val title: String, val season: Int?, val episode: Int?, val
  * the subtitles come from OpenSubtitles, both through Stremio's public add-ons.
  */
 object OnlineSubs {
-    private const val TITLES = "https://v3-cinemeta.strem.io"
+    const val TITLES = "https://v3-cinemeta.strem.io"
     private const val SUBTITLES = "https://opensubtitles-v3.strem.io"
     private const val MAX_BYTES = 8_000_000
 
@@ -83,19 +83,23 @@ object OnlineSubs {
         found = emptyList(); matches = emptyList(); match = null
         val name = VideoName.parse(words)
         val year = name.year ?: if (path.startsWith("/")) VideoName.parse(File(path).parentFile?.name.orEmpty()).year else null
-        val all = withContext(Dispatchers.IO) {
-            val series = name.episode != null
-            titles(name.title, series).ifEmpty { titles(name.title, !series) }
-        }
-        fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-        // Same name and year, then same name, then same year, then the site's own order
-        val sorted = all.sortedByDescending { (if (plain(it.name) == plain(name.title)) 2 else 0) + (if (year != null && it.year.startsWith("$year")) (if (plain(it.name).contains(plain(name.title))) 3 else 1) else 0) }
+        val series = name.episode != null
+        val sorted = withContext(Dispatchers.IO) { ranked(name.title, series, year).ifEmpty { ranked(name.title, !series, year) } }
         matches = sorted.take(5)
         val best = sorted.firstOrNull()
         // Only go on by itself when the name fits; a wrong film would give wrong subtitles
-        val fits = best != null && plain(best.name).let { it.contains(plain(name.title)) || plain(name.title).contains(it) }
+        val fits = best != null && fits(best, name.title)
         if (fits) load(best!!, name, path) else status = if (best == null) "No film or show with this name." else "Which one is it?"
     }
+
+    private fun plain(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+    private fun fits(m: TitleMatch, title: String) = plain(m.name).let { it.contains(plain(title)) || plain(title).contains(it) }
+    /** Same name and year, then same name, then same year, then the site's own order. */
+    private fun ranked(title: String, series: Boolean, year: Int?) = titles(title, series).sortedByDescending {
+        (if (plain(it.name) == plain(title)) 2 else 0) + (if (year != null && it.year.startsWith("$year")) (if (plain(it.name).contains(plain(title))) 3 else 1) else 0)
+    }
+    /** The film or show with this name, or null when nothing fits. Call off the main thread. */
+    fun lookup(title: String, series: Boolean, year: Int?): TitleMatch? = ranked(title, series, year).firstOrNull()?.takeIf { fits(it, title) }
 
     /** The user picked another film or show with the same name. */
     suspend fun choose(path: String, m: TitleMatch) = work("Searching…") { load(m, VideoName.parse(words), path) }
@@ -186,7 +190,7 @@ object OnlineSubs {
     private val userAgent = "PulsePlayer/${BuildConfig.VERSION_NAME}"
     private class ServiceError(val code: Int) : IOException("HTTP $code")
 
-    private fun get(url: String) = JSONObject(String(bytes(url), Charsets.UTF_8))
+    fun get(url: String) = JSONObject(String(bytes(url), Charsets.UTF_8))
 
     private fun bytes(url: String): ByteArray {
         var last: IOException? = null
