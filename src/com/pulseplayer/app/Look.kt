@@ -263,7 +263,8 @@ class VideoFrost : FrostSource {
     private val worker = Handler(thread.looper)
     private val saturate = ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(1.15f) })
 
-    fun follow(e: Engine?) { engine = e; melt.cancel(); before = null; image = null }
+    /** [keep] = the glass keeps its colours until the next video has a picture, so it does not flash. */
+    fun follow(e: Engine?, keep: Boolean = false) { engine = e; if (!keep) { melt.cancel(); before = null; image = null } }
 
     /** [interval] 0 = one copy only, for TVs with little to spare. */
     fun run(visible: Boolean, interval: Long) {

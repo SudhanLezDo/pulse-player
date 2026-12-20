@@ -96,6 +96,8 @@ fun rememberHomeData(refresh: Int): HomeData? {
     return produceState<HomeData?>(null, refresh, Prefs.hiddenFolders, Resume.edits) { value = withContext(Dispatchers.IO) { HomeData(Resume.recent(), Library.volumes(ctx), Library.videos(ctx)) } }.value
 }
 
+/** The two kinds of posters on the Watch page; each also has a page with all of them. */
+private enum class Shelf(val label: String) { SERIES("Series"), MOVIES("Movies") }
 private enum class Tab(val label: String, val icon: Int) { WATCH("Watch", R.drawable.ic_play_circle), FOLDERS("Folders", R.drawable.ic_folder), SETTINGS("Settings", R.drawable.ic_tune) }
 
 private data class PageSpot(val tab: Tab, val open: Any?, val style: Int, val steps: Int, val ready: Boolean) { val depth get() = tab.ordinal * 100 + steps + style }
@@ -127,7 +129,8 @@ fun PhoneHome(refresh: Int) {
                         data == null || !at.ready -> Box(Modifier.fillMaxSize())
                         t != Tab.SETTINGS && folder is File -> PhoneFolder(folder, data, refresh, { path.removeAt(path.lastIndex) }) { path.add(it) }
                         t != Tab.SETTINGS && folder is String -> ShowPage(data.series.firstOrNull { it.title == folder }, refresh) { path.removeAt(path.lastIndex) }
-                        t == Tab.WATCH -> Watch(data, refresh) { path.add(it.title) }
+                        t != Tab.SETTINGS && folder is Shelf -> ShelfPage(folder, data, { path.removeAt(path.lastIndex) }) { path.add(it.title) }
+                        t == Tab.WATCH -> Watch(data, refresh, { path.add(it) }) { path.add(it.title) }
                         t == Tab.FOLDERS -> Folders(data) { path.add(it) }
                         s == 1 -> StylePage { style = 0 }
                         s == 2 -> HiddenPage(data) { style = 0 }
@@ -206,7 +209,7 @@ private fun Progress(path: String, refresh: Int, modifier: Modifier) {
 // ---------------------------------------------------------------- watch
 
 @Composable
-private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
+private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
@@ -221,6 +224,10 @@ private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
     if (link) LinkDialog { link = false }
     if (sorting) SortDialog { sorting = false }
     val quiet = words.isBlank() && !searching
+    // With series or films above it, the long list of every video is folded away until it is wanted
+    val folds = quiet && (d.series.isNotEmpty() || d.movies.isNotEmpty())
+    val open = !folds || Prefs.allOpen
+    val columns = posterColumns()
     Page {
         item {
             Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp, 8.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -252,22 +259,28 @@ private fun Watch(d: HomeData, refresh: Int, show: (Series) -> Unit) {
         }
         if (quiet && d.recent.isNotEmpty()) item { Box(Modifier.arrive()) { Continue(d.recent.take(8), d.byPath) } }
         if (quiet && d.series.isNotEmpty()) {
-            item { Section("Series") }
-            item { Shelf { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> Poster(Modifier.arrive(i + 1), s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, "${s.episodes.size} episodes") { show(s) } } } }
+            item { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }) { all(Shelf.SERIES) } }
+            if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> PosterSeries(s, Modifier.width(132.dp).arrive(i + 1), show) } } }
+            else posters("s", d.series, { it.title }, columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
         }
         if (quiet && d.movies.isNotEmpty()) {
-            item { Section("Movies") }
-            item { Shelf { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.arrive(i + 2)) } } }
+            item { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }) { all(Shelf.MOVIES) } }
+            if (Prefs.movieRows == 0) item { Swipe { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.width(132.dp).arrive(i + 2)) } } }
+            else posters("m", d.movies, { it.path }, columns, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(20.dp, 22.dp, 8.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (words.isNotBlank()) "${found.size} found" else "All videos", Modifier.weight(1f), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                ViewButton(Prefs.view) { Prefs.view = it }
-                RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true }
+            Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 4.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!folds) Text(if (words.isNotBlank()) "${found.size} found" else "All videos", Modifier.weight(1f).padding(start = 12.dp), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                else {
+                    val turn by animateFloatAsState(if (open) 90f else 0f, Motion.quick(), label = "fold")
+                    HeaderName("All videos", d.videos.size, turn, if (open) "Hide all videos" else "Show all videos") { Prefs.allOpen = !Prefs.allOpen }
+                    Spacer(Modifier.weight(1f))
+                }
+                if (open) { ViewButton(Prefs.view) { Prefs.view = it }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true } }
             }
         }
-        if (found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
-        videos(found, refresh)
+        if (open && found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
+        if (open) videos(found, refresh)
     }
 }
 
@@ -314,10 +327,60 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
     }
 }
 
-@Composable private fun Shelf(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
+/** The name of a part of the page, how many there are, and an arrow: everything in one touch area. */
+@Composable
+private fun HeaderName(name: String, count: Int, turn: Float, say: String, onClick: () -> Unit) = Row(Modifier.press(CircleShape, say, onClick = onClick).padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Text("$count", Modifier.padding(start = 9.dp), color = Quiet, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(start = 3.dp).size(22.dp).graphicsLayer { rotationZ = turn }, tint = Quiet)
+}
+
+/** A tap on the name opens the page with all of them; the small icon chooses how many are shown here. */
+@Composable
+private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Unit, all: () -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) Sheet(kind.label, { choosing = false }) { leave ->
+        androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Swipe sideways", 1 to "1 row", 2 to "2 rows", 3 to "3 rows", 9 to "All").forEach { (n, label) -> Chip(label, rows == n) { setRows(n) } }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
+    }
+    Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        HeaderName(kind.label, count, 0f, "Show all " + kind.label.lowercase(), all)
+        Spacer(Modifier.weight(1f))
+        RoundIcon(R.drawable.ic_tune, "Layout of " + kind.label.lowercase()) { choosing = true }
+    }
+}
+
+/** Three posters side by side on a phone, more on a wide screen. */
+@Composable private fun posterColumns() = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 130).coerceIn(3, 8)
+
+/** Posters below each other, at most [rows] rows. */
+private fun <T : Any> LazyListScope.posters(id: String, all: List<T>, key: (T) -> String, columns: Int, rows: Int, poster: @Composable (T, Modifier) -> Unit) =
+    itemsIndexed(all.take(if (rows >= 9) all.size else rows * columns).chunked(columns), key = { _, line -> "$id$columns" + key(line.first()) }) { i, line ->
+        Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i + 1).padding(20.dp, 6.dp), Arrangement.spacedBy(12.dp)) {
+            line.forEach { poster(it, Modifier.weight(1f)) }
+            repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+
+/** All series, or all films. */
+@Composable
+private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series) -> Unit) {
+    val columns = posterColumns()
+    Page {
+        item { BackTitle(kind.label, back) }
+        if (kind == Shelf.SERIES) posters("s", d.series, { it.title }, columns, 9) { s, m -> PosterSeries(s, m, show) }
+        else posters("m", d.movies, { it.path }, columns, 9) { v, m -> PosterVideo(v, m) }
+    }
+}
+
+@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) = Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, "${s.episodes.size} episodes") { show(s) }
+
+@Composable private fun Swipe(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
 
 @Composable
-private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.width(132.dp).press(RoundedCornerShape(22.dp), trim = false, onHold = onHold, onClick = onClick)) {
+private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.press(RoundedCornerShape(22.dp), trim = false, onHold = onHold, onClick = onClick)) {
     Box(Modifier.fillMaxWidth().aspectRatio(0.72f).then(spot).clip(RoundedCornerShape(22.dp))) {
         Thumb(picture, Modifier.fillMaxSize())
         if (tag != null) Tag(tag, Modifier.padding(9.dp), strong = true)

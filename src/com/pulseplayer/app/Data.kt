@@ -80,6 +80,9 @@ object Prefs {
     var folderColumns by Pref("folderColumns", 2)
     var episodeView by Pref("episodeView", 0)    // and for the episodes of a show
     var episodeColumns by Pref("episodeColumns", 2)
+    var seriesRows by Pref("seriesRows", 2)      // on the Watch page: 0 = one row to swipe, 1 to 3 rows, 9 = all
+    var movieRows by Pref("movieRows", 2)
+    var allOpen by Pref("allOpen", false)        // "All videos" on the Watch page is unfolded
     var showLeft by Pref("showLeft", true)       // time left instead of the length
     var filmInfo by Pref("filmInfo", true)      // rating, year and story from the internet
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark

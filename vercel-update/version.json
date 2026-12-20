@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "0.3.9",
+  "versionCode": 14,
+  "versionName": "0.3.10",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "8aae279a0af21136ea6c72501ec70b035173acfcca31b5adc1cf408b41855c05",
-  "notes": "Season, episode and time under the pictures are no longer cut off at the rounded corners."
+  "sha256": "ce01c3302ac7cda689bbc637d21d100f1d12ef937cc3db58d4b67ac0c0bbe48d",
+  "notes": "The Watch page shows your series and movies in rows; tap a name to see all of them. All videos is folded away until you open it. Next and previous now turn the page in the player."
 }

@@ -213,7 +213,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             return
         }
         engine = e
-        frost.follow(e)
+        frost.follow(e, keep = turn != null)
         audioDelaySupported = e.supportsAudioDelay
         e.open(uri, at, Library.subtitlesFor(this, uri).sortedByDescending { it == newSubtitle })
         if (speed != 1f) e.setSpeed(speed)
@@ -224,7 +224,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         keepScreenOn()
     }
 
-    private fun closeEngine() { cancelScrub(); frost.follow(null); engine?.release(); engine = null }
+    private fun closeEngine() { cancelScrub(); frost.follow(null, keep = turn != null); engine?.release(); engine = null }
 
     fun switchEngine() = open(!startedOnMpv, position)
 
@@ -403,7 +403,35 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     // ---- actions
     fun togglePlay() { engine?.let { it.setPlaying(!it.playing) }; wake() }
-    fun skip(by: Int) { list.getOrNull(list.indexOf(uri) + by)?.let { load(it) } }
+    /** Going to another video looks like turning a page. [way] 1 = next, -1 = previous; [from] = the last picture, [w] x [h] on the screen (0 = whole page). */
+    class Turn(val way: Int, val from: android.graphics.Bitmap?, val w: Float, val h: Float, val path: String)
+    var turn by mutableStateOf<Turn?>(null); private set
+    private var turning = false
+    val hasPicture get() = videoW > 0f
+    fun turned(t: Turn) { if (turn === t) turn = null }
+
+    fun skip(by: Int) {
+        if (turning) return
+        val to = list.getOrNull(list.indexOf(uri) + by)
+        if (to == null) { toast(if (by > 0) "This is the last video" else "This is the first video"); return }
+        if (isTv || small) { load(to); return }
+        fun go(from: android.graphics.Bitmap?, w: Float, h: Float) {
+            turning = false
+            if (isDestroyed || isFinishing) return
+            turn = Turn(by, from, w, h, to)
+            load(to)
+            if (screen == Screen.HIDDEN && resumeAt == 0L) toast(VideoName.parse(title).text)
+        }
+        // A copy of the picture on the screen is what slides away
+        val e = engine; val s = e?.surface; val at = picture
+        if (s == null || at == null || buffering || s.width < 16 || s.height < 16 || s.holder.surface?.isValid != true) { go(Thumbs.ready(uri), 0f, 0f); return }
+        turning = true
+        val small = minOf(1f, 1280f / maxOf(s.width, s.height))
+        val copy = android.graphics.Bitmap.createBitmap((s.width * small).toInt().coerceAtLeast(2), (s.height * small).toInt().coerceAtLeast(2), android.graphics.Bitmap.Config.ARGB_8888)
+        runCatching {
+            android.view.PixelCopy.request(s, copy, { r -> if (r == android.view.PixelCopy.SUCCESS) (if (e.surfaceIsPicture) go(copy, at.w, at.h) else go(copy, s.width.toFloat(), s.height.toFloat())) else go(Thumbs.ready(uri), 0f, 0f) }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }.onFailure { go(Thumbs.ready(uri), 0f, 0f) }
+    }
     fun restart() { Resume.forget(uri); engine?.seekTo(0); engine?.setPlaying(true); position = 0 }
     fun changeSpeed(v: Float) { speed = v.coerceIn(0.25f, 4f); engine?.setSpeed(speed) }
     fun changeBoost(v: Int) { boost = v.coerceIn(100, 200); engine?.setBoost(boost) }

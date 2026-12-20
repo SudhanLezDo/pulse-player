@@ -14,6 +14,8 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - `VideoFiles.kt`: rename / share / delete after holding a video (`VideoMenu` in `PhoneHome.kt`); subtitles and everything remembered about the video move along.
 - `Sheet` in `PhoneHome.kt` is the only popup: full-size window, only the card moves. Never animate the size of a dialog window, and close it with the function its content receives.
 - On phones the subtitle never moves when the controls show (normal height 12 %, just above the seek bar); only the TV lifts it.
+- Next / previous on phones: `PlayerActivity.Turn` + `PageTurn` in `PhonePlayer.kt` (copy of the last frame slides out, the next thumbnail slides in, then melts into the video). mpv draws on a full-screen surface, so its copy is the whole screen (`surfaceIsPicture`).
+- Watch page: Series and Movies in rows (`seriesRows`, `movieRows`; 0 = swipe, 9 = all), a tap on the name opens `ShelfPage`; All videos is folded (`allOpen`) when there are series or movies.
 - Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.
@@ -22,5 +24,5 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Questions in dialogs are one short line, without explanations.
 - Zoom: 100% = size given by the picture shape; 25-400% in 1% steps, centred; saved per video or per folder.
 - Never add another FFmpeg-based library (e.g. nextlib): its `libavcodec.so` clashes with libmpv's. libmpv binaries are GPL-3.0: sharing the app publicly means sharing its source.
-- Test hardware: TCL 65Q6C (MT9653, Android 14) and Vu TV (MT9632, Android 11, 32-bit, 2 GB RAM; the weaker one).
+- Test hardware: TCL 65Q6C (MT9653, Android 14, runs 32-bit apps only) and Vu TV (MT9632, Android 11, 32-bit, 2 GB RAM; the weaker one).
 - Build `./build-apk.sh`, release `./release.sh "<notes>"`. Signing key `pulseplayer-signing.p12` + Keychain item "PulsePlayer signing key". Never replace the key: installed apps could no longer update.

@@ -14,6 +14,12 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,10 +72,12 @@ fun PhonePlayer(p: PlayerActivity) {
     CompositionLocalProvider(LocalFrost provides p.frost) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight
+            PageTurn(p)
+            Neighbours(p)
             // The subtitle keeps its place, also while the controls are shown
             Box(Modifier.fillMaxSize().then(if (p.locked) Modifier.pointerInput("locked") { detectTapGestures { p.showLock() } } else Modifier.playerGestures(p)))
 
-            if (longWait(p)) Waiting(Modifier.align(Alignment.Center), 76.dp)
+            if (longWait(p) && p.turn == null) Waiting(Modifier.align(Alignment.Center), 76.dp)
             val sheet = p.screen == Screen.PANEL || p.screen == Screen.ZOOM
             // Closing a sheet: the buttons come back when it is out of their way, not through its glass
             var leaving by remember { mutableStateOf(false) }
@@ -137,6 +145,49 @@ fun PhonePlayer(p: PlayerActivity) {
 private fun Tap(icon: Int, name: String, modifier: Modifier = Modifier, size: Dp = 22.dp, tint: Color = Color.White, onClick: () -> Unit) =
     Box(modifier.size(44.dp).press(CircleShape, name, 0.84f, onClick = onClick), contentAlignment = Alignment.Center) { SwapIcon(icon, name, size, tint) }
 
+/** The pictures of the next and the previous video are made a little after the start, so the page that slides in is not empty. */
+@Composable
+private fun Neighbours(p: PlayerActivity) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(p.uri, p.list) {
+        kotlinx.coroutines.delay(1500)
+        val at = p.list.indexOf(p.uri)
+        if (at >= 0) listOf(at + 1, at - 1).mapNotNull { p.list.getOrNull(it) }.forEach { Thumbs.get(ctx, it) }
+    }
+}
+
+/** The last picture slides out, the next video's picture slides in beside it, then melts into the video as soon as that really plays. */
+@Composable
+private fun PageTurn(p: PlayerActivity) {
+    val t = p.turn ?: return
+    key(t) {
+        val place = remember { Animatable(0f) }
+        val cover = remember { Animatable(1f) }
+        val next = rememberThumb(t.path)
+        val light by animateFloatAsState(if (next != null) 1f else 0f, Motion.fade(), label = "next picture")
+        LaunchedEffect(Unit) {
+            place.animateTo(1f, androidx.compose.animation.core.tween(440, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)))
+            var waited = 0
+            while (p.error == null && (p.buffering || !p.hasPicture) && waited < 8000) { kotlinx.coroutines.delay(40); if (p.screen != Screen.PANEL) waited += 40 }
+            kotlinx.coroutines.delay(100) // the first frame reaches the screen a moment later
+            cover.animateTo(0f, androidx.compose.animation.core.tween(280))
+            p.turned(t)
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = cover.value }.background(Color.Black)) {
+            val way = t.way * (constraints.maxWidth + with(androidx.compose.ui.platform.LocalDensity.current) { 20.dp.toPx() })
+            t.from?.let { b ->
+                val size = with(androidx.compose.ui.platform.LocalDensity.current) { if (t.w > 0) Modifier.requiredSize(t.w.toDp(), t.h.toDp()) else Modifier.fillMaxSize() }
+                Image(remember(b) { b.asImageBitmap() }, null, Modifier.align(Alignment.Center).graphicsLayer { translationX = -way * place.value; alpha = 1f - 0.5f * place.value }.then(size), contentScale = if (t.w > 0) ContentScale.FillBounds else ContentScale.Fit)
+            }
+            if (next == null) { // no picture (yet): the name of the video is on the page
+                val name = remember(t.path) { VideoName.parse(t.path.substringAfterLast('/').substringBeforeLast('.')) }
+                Text(listOfNotNull(name.title, episodeText(name)).joinToString("\n"), Modifier.align(Alignment.Center).padding(bottom = 170.dp).graphicsLayer { translationX = way * (1f - place.value) }, color = Color(0xCCFFFFFF), fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            }
+            next?.let { b -> Image(remember(b) { b.asImageBitmap() }, null, Modifier.fillMaxSize().graphicsLayer { translationX = way * (1f - place.value); alpha = light }, contentScale = ContentScale.Fit) }
+        }
+    }
+}
+
 /** Shows the last value while it animates away. */
 @Composable
 private fun <T : Any> Kept(value: T?, content: @Composable (T, Boolean) -> Unit) {
@@ -172,18 +223,24 @@ private fun SlideToUnlock(touched: () -> Unit, open: () -> Unit) {
 
 @Composable
 private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().background(Color(0x59000000))) {
-    val name = remember(p.title) { VideoName.parse(p.title) }
+    val way = p.turn?.way ?: 1
+    val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val light = Motion.fade<Float>(); val out = Motion.quickFade<Float>()
     Row(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
-        Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-            Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = listOfNotNull(episodeText(name), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null).joinToString("  ·  ")
-            if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
+        AnimatedContent(p.title to p.number, Modifier.weight(1f).padding(horizontal = 6.dp), {
+            (slideInHorizontally(place) { way * it / 4 } + fadeIn(light)) togetherWith (slideOutHorizontally(place) { -way * it / 4 } + fadeOut(out))
+        }, label = "title") { (title, number) ->
+            val name = remember(title) { VideoName.parse(title) }
+            Column(Modifier.fillMaxWidth()) {
+                Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val detail = listOfNotNull(episodeText(name), if (p.list.size > 1) "$number of ${p.list.size}" else null).joinToString("  ·  ")
+                if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
+            }
         }
         remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
         Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
     }
-    if (!p.buffering) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
+    if (!p.buffering || p.turn != null) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
         if (p.list.size > 1) Tap(R.drawable.ic_skip_previous, "Previous video", Modifier.pop(1).alpha(if (p.hasPrevious) 1f else 0.35f), 30.dp) { p.skip(-1) }
         else Tap(R.drawable.ic_fast_rewind, "Back ${Prefs.seekStep} seconds", Modifier.pop(1), 28.dp) { p.seekBy(-p.seekStep(0)) }
         // A circle while paused, a soft square while playing
