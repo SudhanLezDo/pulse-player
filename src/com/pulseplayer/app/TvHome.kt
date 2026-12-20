@@ -7,7 +7,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -72,16 +78,17 @@ fun PillButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit)
 
 /** [step]: left and right change the value, as in a TV's own menus. */
 @Composable
-fun OptionRow(label: String, value: String?, selected: Boolean, modifier: Modifier = Modifier, step: ((Int) -> Unit)? = null, onClick: () -> Unit) {
+fun OptionRow(label: String, value: String?, selected: Boolean, modifier: Modifier = Modifier, step: ((Int) -> Unit)? = null, dot: Color? = null, onClick: () -> Unit) {
     val keys = if (step == null) Modifier else Modifier.onPreviewKeyEvent { e ->
         val d = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> return@onPreviewKeyEvent false }
         if (e.type == KeyEventType.KeyDown) step(d)
         true
     }
-    Focusable(onClick, modifier.fillMaxWidth().then(keys), RoundedCornerShape(14.dp), if (selected) Color(0x26FFB877) else Color.Transparent, Paper, 1f) { focused ->
+    Focusable(onClick, modifier.fillMaxWidth().then(keys), RoundedCornerShape(14.dp), if (selected) Glow.copy(alpha = 0.15f) else Color.Transparent, Paper, 1f) { focused ->
         val ink = if (focused) Ink else Paper
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), color = ink, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (dot != null) Box(Modifier.padding(end = 10.dp).size(16.dp).clip(CircleShape).background(dot))
             if (value != null) Text(if (step != null && focused) "◀  $value  ▶" else value, color = if (focused) Ink else AccentText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (selected) Icon(painterResource(R.drawable.ic_check), "Selected", Modifier.padding(start = 8.dp).pop().size(18.dp), tint = if (focused) Ink else AccentText)
         }
@@ -94,149 +101,388 @@ private sealed interface Place {
     data object Start : Place
     data object Options : Place
     data object Hidden : Place
-    data class Folder(val dir: File, val name: String) : Place
+    data object Buttons : Place
+    data class Folder(val dir: File) : Place
     data class Show(val title: String) : Place
+    /** All series, all films or all videos. */
+    data class All(val kind: Kind) : Place
 }
-private data class Spot(val title: String, val detail: String)
+private enum class Kind(val label: String) { SERIES("Series"), MOVIES("Movies"), VIDEOS("All videos") }
+/** What the top of the page says about the card in focus. [film]: name, year and whether it is a series, to look it up. */
+private data class Spot(val title: String, val detail: String, val film: Triple<String, Int?, Boolean>? = null)
+
+/** What the cards of a page share: where the focus was (to return there), and what happens on it. */
+private class Remote(val focus: FocusRequester, var last: String?, val menu: (VideoItem) -> Unit)
 
 @Composable
 fun TvHome(refresh: Int) {
     val stack = remember { mutableStateListOf<Place>(Place.Start) }
     BackHandler(stack.size > 1) { stack.removeAt(stack.lastIndex) }
-    var spot by remember { mutableStateOf(Spot("", "")) }
     LaunchedEffect(refresh) { Update.check(force = false) }
+    val data = rememberHomeData(refresh)
+    var held by remember { mutableStateOf<VideoItem?>(null) }
+    val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder() // scroll positions
+    val spots = remember { HashMap<Place, String>() } // the card that had the focus
     Box(Modifier.fillMaxSize().background(Ink)) {
-        AnimatedContent(stack.last() to stack.size, transitionSpec = Motion.pages { targetState.second >= initialState.second }, label = "tv page") { (place, _) -> when (place) {
-            Place.Start -> TvStart(refresh, spot, { spot = it }) { stack.add(it) }
-            Place.Options -> TvOptions { stack.add(it) }
-            Place.Hidden -> TvHidden(refresh)
-            is Place.Folder -> TvFolder(place, refresh, { spot = it }) { stack.add(it) }
-            is Place.Show -> TvShow(place.title, refresh)
-        } }
+        AnimatedContent(stack.last() to stack.size, transitionSpec = Motion.pages { targetState.second >= initialState.second }, label = "tv page") { (place, _) ->
+            if (data == null) return@AnimatedContent
+            val remote = remember(place) { Remote(FocusRequester(), spots[place]) { held = it } }
+            DisposableEffect(place) { onDispose { remote.last?.let { spots[place] = it } } }
+            places.SaveableStateProvider("$place") { when (place) {
+                Place.Start -> TvStart(data, remote) { stack.add(it) }
+                Place.Options -> TvOptions { stack.add(it) }
+                Place.Hidden -> TvHidden(refresh)
+                Place.Buttons -> TvButtons()
+                is Place.Folder -> TvFolder(place.dir, data, refresh, remote) { stack.add(it) }
+                is Place.Show -> TvShow(data.series.firstOrNull { it.title == place.title }, refresh, remote) { stack.removeAt(stack.lastIndex) }
+                is Place.All -> TvAll(place.kind, data, remote) { stack.add(it) }
+            } }
+        }
+    }
+    held?.let { v -> TvMenu(v, data?.movies?.any { it.path == v.path } == true) { held = null } }
+}
+
+private fun facts(v: VideoItem, folder: Boolean = false) = listOfNotNull(if (v.duration > 0) longTime(v.duration) else null, qualityText(v.height), if (v.size > 0) sizeText(v.size) else null, if (folder) v.folder else null).joinToString("  ·  ")
+/** Below a card with the plain name: which episode or year, and the facts. */
+private fun short(v: VideoItem) = listOfNotNull(episodeText(v.name) ?: v.name.year?.toString(), facts(v)).joinToString("  ·  ")
+private fun plain(r: ResumeEntry, d: HomeData) = d.byPath[r.path] ?: VideoParts.item(r.path, r.dur)
+private object VideoParts {
+    fun item(path: String, dur: Long = 0): VideoItem {
+        val f = File(path); val size = f.length(); val facts = Facts.get(path, size); val name = VideoName.parse(f.nameWithoutExtension, folderName(f.parent.orEmpty()))
+        return VideoItem(path, name.text, facts?.first?.takeIf { it > 0 } ?: dur, size, facts?.second ?: 0, f.lastModified() / 1000, name)
     }
 }
 
 @Composable
-private fun TvStart(refresh: Int, spot: Spot, light: (Spot) -> Unit, go: (Place) -> Unit) {
-    val d = rememberHomeData(refresh) ?: return
+private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { first.requestFocusSafely() }
+    var spot by remember { mutableStateOf(Spot("", "")) }
+    val light: (Spot) -> Unit = { spot = it }
     var ask by remember { mutableStateOf<String?>(null) }
     ask?.let { HideDialog(it) { ask = null } }
-    var done by remember { mutableStateOf<ResumeEntry?>(null) }
-    done?.let { UnlistDialog(it) { done = null } }
+    // The first card there is; a card that had the focus before wins
+    val start = remember(d.recent.isEmpty(), d.series.isEmpty(), d.movies.isEmpty(), d.videos.isEmpty()) {
+        when { d.recent.isNotEmpty() -> "r" + d.recent.first().path; d.series.isNotEmpty() -> "s" + d.series.first().title; d.movies.isNotEmpty() -> "m" + d.movies.first().path; d.videos.isNotEmpty() -> "v" + d.videos.first().path; else -> "d" + d.volumes.firstOrNull()?.path }
+    }
+    val target = remember(start) { remote.last ?: start }
+    LaunchedEffect(target) { remote.focus.requestFocusSafely() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(48.dp, 26.dp, 48.dp, 0.dp).height(132.dp)) {
+        Row(Modifier.fillMaxWidth().padding(48.dp, 26.dp, 48.dp, 0.dp).height(184.dp)) {
             Column(Modifier.weight(1f)) {
                 Brand(24.dp, 15.sp, Modifier.padding(bottom = 8.dp))
                 val turn = Motion.riseIn(); val leave = Motion.popOut(0.95f)
-                AnimatedContent(spot, transitionSpec = { turn togetherWith leave }, label = "spot") { spot -> Column {
-                Text(spot.title, color = Paper, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp)
-                Text(spot.detail, Modifier.padding(top = 4.dp), color = Quiet, fontSize = 15.sp, maxLines = 1)
-                } }
+                AnimatedContent(spot, transitionSpec = { turn togetherWith leave }, label = "spot") { spot ->
+                    // Asked only when the focus rests here, not for every card on the way
+                    var rests by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { kotlinx.coroutines.delay(400); rests = true }
+                    val film = if (rests && spot.film != null) rememberFilm(spot.film.first, spot.film.second, spot.film.third) else null
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(film?.name?.ifEmpty { null } ?: spot.title, color = Paper, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp)
+                        Text(spot.detail, Modifier.padding(top = 3.dp), color = Quiet, fontSize = 15.sp, maxLines = 1)
+                        AnimatedVisibility(film != null, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.quickFade())) { film?.let { f -> Column(Modifier.widthIn(max = 720.dp)) {
+                            Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (f.rating.isNotEmpty()) { Icon(painterResource(R.drawable.ic_star), null, Modifier.size(16.dp), tint = Glow); Text(f.rating + " IMDb", Modifier.padding(start = 4.dp, end = 12.dp), color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                                Text(f.genres, color = Quiet, fontSize = 14.sp, maxLines = 1)
+                            }
+                            if (f.about.isNotEmpty()) Text(f.about, Modifier.padding(top = 3.dp), color = Paper.copy(alpha = 0.82f), fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        } } }
+                    }
+                }
             }
             Update.available?.let { u -> PillButton(Update.status.ifEmpty { "Update to ${u.name}" }, Modifier.padding(end = 10.dp)) { scope.launch { Update.install(ctx) } } }
-            Focusable({ go(Place.Options) }, Modifier, CircleShape, Raised) { f -> Icon(painterResource(R.drawable.ic_settings), "Settings", Modifier.padding(11.dp).size(20.dp), tint = if (f) Ink else Paper) }
+            TvRound(R.drawable.ic_settings, "Settings") { go(Place.Options) }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 30.dp)) {
-            if (d.recent.isNotEmpty()) shelf("Continue watching") {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
+            if (d.recent.isNotEmpty()) shelf("Continue watching", 0, null) {
                 items(d.recent, key = { it.path }) { r ->
-                    TvVideo(r.path, niceName(r.title), r.pos.toFloat() / r.dur.coerceAtLeast(1), if (r == d.recent.first()) Modifier.focusRequester(first) else Modifier, onHold = { done = r }) { light(Spot(niceName(r.title), "${formatTime(r.dur - r.pos)} left")) }
+                    val v = plain(r, d)
+                    TvCard("r" + r.path, remote, target, r.path, v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), r.pos.toFloat() / r.dur.coerceAtLeast(1), onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
                 }
             }
-            if (d.series.isNotEmpty()) shelf("Series") {
-                items(d.series, key = { it.title }) { s -> TvVideo(s.next.path, s.title, 0f, if (d.recent.isEmpty() && s == d.series.first()) Modifier.focusRequester(first) else Modifier, open = { go(Place.Show(s.title)) }) { light(Spot(s.title, "${s.episodes.size} episodes")) } }
+            if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
+                TvCard("s" + s.title, remote, target, s.next.path, s.title, "${s.episodes.size} episodes", modifier = m, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
             }
-            if (d.movies.isNotEmpty()) shelf("Movies") {
-                items(d.movies, key = { it.path }) { m -> TvVideo(m.path, m.name.title, 0f, if (d.recent.isEmpty() && d.series.isEmpty() && m == d.movies.first()) Modifier.focusRequester(first) else Modifier) { light(Spot(m.name.title, listOfNotNull(m.name.year?.toString(), longTime(m.duration), qualityText(m.height)).joinToString(" · "))) } }
+            if (d.movies.isNotEmpty()) part("Movies", d.movies, { "m" + it.path }, Prefs.tvMovies, { go(Place.All(Kind.MOVIES)) }) { v, m ->
+                TvCard("m" + v.path, remote, target, v.path, v.name.title, listOfNotNull(v.name.year?.toString(), if (v.duration > 0) longTime(v.duration) else null).joinToString("  ·  "), seen(v.path), m, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(v.name.year?.toString(), facts(v)).joinToString("  ·  "), Triple(v.name.title, v.name.year, false))) }) { PlayerActivity.open(ctx, v.path) }
             }
-            if (d.videos.isNotEmpty()) shelf("New videos") {
-                items(d.videos.take(30), key = { it.path }) { v ->
-                    val m = if (d.recent.isEmpty() && d.series.isEmpty() && d.movies.isEmpty() && v == d.videos.first()) Modifier.focusRequester(first) else Modifier
-                    TvVideo(v.path, v.title, 0f, m) { light(Spot(v.title, listOfNotNull(formatTime(v.duration), qualityText(v.height), sizeText(v.size)).joinToString(" · "))) }
-                }
+            if (d.videos.isNotEmpty()) part("All videos", d.videos, { "v" + it.path }, Prefs.tvVideos, { go(Place.All(Kind.VIDEOS)) }) { v, m ->
+                TvCard("v" + v.path, remote, target, v.path, v.name.title, short(v), seen(v.path), m, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), facts(v, true)).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, v.path) }
             }
-            shelf("Folders and drives") {
-                items(d.volumes) { v ->
-                    val m = if (d.recent.isEmpty() && d.videos.isEmpty() && v == d.volumes.first()) Modifier.focusRequester(first) else Modifier
-                    TvPlace(v.name, if (v.removable) R.drawable.ic_usb else R.drawable.ic_hard_drive, m, { light(Spot(v.name, "Browse all folders")) }) { go(Place.Folder(File(v.path), v.name)) }
-                }
-                items(d.folders) { (dir, videos) ->
-                    val name = folderName(dir)
-                    TvPlace(name, R.drawable.ic_folder, Modifier, { light(Spot(name, if (videos.size == 1) "1 video" else "${videos.size} videos · hold OK to hide")) }, { ask = dir }) { go(Place.Folder(File(dir), name)) }
-                }
+            if (d.folders.isNotEmpty()) shelf("Folders", 0, null) {
+                items(d.folders, key = { it.first }) { (dir, videos) -> TvFolderCard("f" + dir, remote, target, dir, videos, { light(Spot(niceFolder(dir), folderLine(videos))) }, { ask = dir }) { go(Place.Folder(File(dir))) } }
+            }
+            shelf("Drives", 0, null) {
+                items(d.volumes, key = { it.path }) { v -> TvDrive("d" + v.path, remote, target, v, { light(Spot(v.name, "")) }) { go(Place.Folder(File(v.path))) } }
+            }
+        }
+    }
+}
+private fun seen(path: String) = Resume.get(path)?.let { it.pos.toFloat() / it.dur.coerceAtLeast(1) } ?: 0f
+private fun folderLine(videos: List<VideoItem>) = listOfNotNull(if (videos.size == 1) "1 video" else "${videos.size} videos", sizeText(videos.sumOf { it.size })).joinToString("  ·  ")
+
+/** A row of cards. With [all], the last card opens the page with every one of them. */
+private fun LazyListScope.shelf(name: String, count: Int, all: (() -> Unit)?, content: LazyListScope.() -> Unit) = item(key = "shelf$name") {
+    TvHead(name, count)
+    LazyRow(Modifier.arrive(1), contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        content()
+        if (all != null) item(key = "all") { TvShowAll(all) }
+    }
+}
+
+/** Everything of one kind: in one long row, or below each other when the user wants to see all of it ([whole]). */
+private fun <T : Any> LazyListScope.part(name: String, list: List<T>, key: (T) -> String, whole: Boolean, all: () -> Unit, card: @Composable (T, Modifier) -> Unit) {
+    if (!whole) { shelf(name, list.size, all) { items(list, key = key) { card(it, Modifier.width(212.dp)) } }; return }
+    item(key = "head$name") { TvHead(name, list.size) }
+    val n = Prefs.tvColumns
+    items(list.chunked(n), key = { "$n" + key(it.first()) }) { line ->
+        Row(Modifier.padding(horizontal = 44.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp)) {
+            line.forEach { card(it, Modifier.weight(1f)) }
+            repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+@Composable
+private fun TvHead(name: String, count: Int) = Row(Modifier.arrive().padding(48.dp, 14.dp, 48.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+    if (count > 0) Text("$count", Modifier.padding(start = 8.dp), color = Quiet, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun TvRound(icon: Int, name: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Focusable(onClick, modifier, CircleShape, Raised) { f -> SwapIcon(icon, name, 20.dp, if (f) Ink else Paper, Modifier.padding(11.dp)) }
+
+/**
+ * The frame of every card: the picture keeps its shape and grows, and a bright line runs around it with a little air.
+ * The corners of line and picture have the same centre, so nothing is cut off.
+ */
+@Composable
+private fun TvFrame(id: String, remote: Remote, target: String, modifier: Modifier, onHold: (() -> Unit)?, onFocus: () -> Unit, onClick: () -> Unit, text: @Composable ColumnScope.(Boolean) -> Unit, picture: @Composable BoxScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val on by source.collectIsFocusedAsState()
+    val down by source.collectIsPressedAsState()
+    val size by animateFloatAsState(if (down) 0.97f else if (on) 1.05f else 1f, Motion.quick(), label = "card")
+    val line by animateFloatAsState(if (on) 1f else 0f, Motion.quickFade(), label = "line")
+    val bright = Paper
+    val m = if (id == target) modifier.focusRequester(remote.focus) else modifier
+    Column(
+        m.onFocusChanged { if (it.isFocused) { remote.last = id; onFocus() } }.graphicsLayer { scaleX = size; scaleY = size }
+            .onPreviewKeyEvent { e -> if (e.key == Key.Menu && onHold != null) { if (e.type == KeyEventType.KeyUp) onHold(); true } else false }
+            .combinedClickable(source, null, onLongClick = onHold, onClick = onClick)
+    ) {
+        Box(Modifier.fillMaxWidth().border(2.5.dp, bright.copy(alpha = line.coerceIn(0f, 1f)), RoundedCornerShape(19.dp)).padding(5.dp).aspectRatio(16f / 9).clip(RoundedCornerShape(14.dp)).background(Raised), content = picture)
+        Column(Modifier.padding(9.dp, 3.dp, 9.dp, 6.dp)) { text(on) }
+    }
+}
+
+@Composable
+private fun TvCard(id: String, remote: Remote, target: String, path: String, title: String, detail: String, seen: Float = 0f, modifier: Modifier = Modifier.width(212.dp), badge: String? = null, done: Boolean = false, lines: Int = 1, onHold: (() -> Unit)? = null, onFocus: () -> Unit = {}, onClick: () -> Unit) =
+    TvFrame(id, remote, target, modifier, onHold, onFocus, onClick, { on ->
+        Text(title, color = if (on) Paper else Paper.copy(alpha = 0.82f), fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = lines, overflow = TextOverflow.Ellipsis)
+        Text(detail, Modifier.padding(top = 1.dp), color = Quiet, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }) {
+        Thumb(path, Modifier.fillMaxSize())
+        if (badge != null) Text(badge, Modifier.padding(8.dp).clip(CircleShape).background(Color(0xB3000000)).padding(8.dp, 2.dp), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (done) Icon(painterResource(R.drawable.ic_check), "Watched", Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape).background(Color(0xB3000000)).padding(3.dp).size(14.dp), tint = Glow)
+        if (seen > 0) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(9.dp).height(4.dp).clip(CircleShape).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(filled(seen)).fillMaxHeight().background(Glow)) }
+    }
+
+@Composable
+private fun TvFolderCard(id: String, remote: Remote, target: String, dir: String, videos: List<VideoItem>, onFocus: () -> Unit, onHold: (() -> Unit)?, modifier: Modifier = Modifier.width(212.dp), onClick: () -> Unit) =
+    TvFrame(id, remote, target, modifier, onHold, onFocus, onClick, { on ->
+        Text(niceFolder(dir), color = if (on) Paper else Paper.copy(alpha = 0.82f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(folderLine(videos), Modifier.padding(top = 1.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
+    }) {
+        if (videos.size > 2) Row(Modifier.fillMaxSize(), Arrangement.spacedBy(3.dp)) {
+            Thumb(videos[0].path, Modifier.weight(2f).fillMaxHeight())
+            Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(3.dp)) { Thumb(videos[1].path, Modifier.weight(1f).fillMaxWidth()); Thumb(videos[2].path, Modifier.weight(1f).fillMaxWidth()) }
+        } else if (videos.isNotEmpty()) Thumb(videos[0].path, Modifier.fillMaxSize())
+        Icon(painterResource(R.drawable.ic_folder), null, Modifier.padding(8.dp).clip(CircleShape).background(Color(0xB3000000)).padding(5.dp).size(14.dp), tint = Glow)
+    }
+
+@Composable
+private fun TvDrive(id: String, remote: Remote, target: String, v: Volume, onFocus: () -> Unit, onClick: () -> Unit) {
+    val space = remember(v.path) { runCatching { android.os.StatFs(v.path).let { it.availableBytes to it.totalBytes } }.getOrNull() }
+    Focusable(onClick, (if (id == target) Modifier.focusRequester(remote.focus) else Modifier).width(250.dp).onFocusChanged { if (it.hasFocus) { remote.last = id; onFocus() } }) { on ->
+        Row(Modifier.padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(if (v.removable) R.drawable.ic_usb else R.drawable.ic_hard_drive), null, Modifier.size(24.dp), tint = if (on) Ink else AccentText)
+            Column(Modifier.padding(start = 14.dp)) {
+                Text(v.name, color = if (on) Ink else Paper, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (space != null) Text("${sizeText(space.first)} free of ${sizeText(space.second)}", color = if (on) Ink.copy(alpha = 0.7f) else Quiet, fontSize = 12.sp, maxLines = 1)
             }
         }
     }
 }
 
-private fun LazyListScope.shelf(name: String, content: LazyListScope.() -> Unit) = item {
-    Text(name, Modifier.arrive().padding(48.dp, 14.dp, 48.dp, 0.dp), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-    LazyRow(Modifier.arrive(1), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
+@Composable
+private fun TvShowAll(onClick: () -> Unit) = Box(Modifier.padding(5.dp).height(114.dp), contentAlignment = Alignment.Center) {
+    Focusable(onClick, Modifier, CircleShape, Raised) { on -> Row(Modifier.padding(18.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { Text("Show all", color = if (on) Ink else Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp), tint = if (on) Ink else Quiet) } }
+}
+
+// ---------------------------------------------------------------- pages with many cards
+
+/** Name of the page, and the buttons for its look. */
+@Composable
+private fun TvTitle(name: String, detail: String, sort: Boolean) {
+    var sorting by remember { mutableStateOf(false) }
+    if (sorting) TvSort { sorting = false }
+    Row(Modifier.fillMaxWidth().padding(5.dp, 24.dp, 5.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, color = Paper, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail.isNotEmpty()) Text(detail, Modifier.padding(top = 2.dp), color = Quiet, fontSize = 14.sp, maxLines = 1)
+        }
+        TvRound(if (Prefs.tvView == 0) R.drawable.ic_grid_view else R.drawable.ic_view_list, if (Prefs.tvView == 0) "Show as cards" else "Show as list", Modifier.padding(end = 10.dp)) { Prefs.tvView = 1 - Prefs.tvView }
+        if (sort) TvRound(R.drawable.ic_sort, "Sort and view") { sorting = true }
+    }
 }
 
 @Composable
-private fun TvVideo(path: String, title: String, seen: Float, modifier: Modifier = Modifier, width: Modifier = Modifier.width(196.dp), open: (() -> Unit)? = null, onHold: (() -> Unit)? = null, focused: () -> Unit) {
+private fun TvSort(close: () -> Unit) = Sheet("Sort and view", close) { leave ->
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+    val names = listOf("Name", "Date", "Size", "Length")
+    val ends = listOf("A to Z" to "Z to A", "Oldest first" to "Newest first", "Smallest first" to "Largest first", "Shortest first" to "Longest first")
+    fun turn(by: Int) { Prefs.sortBy = (Prefs.sortBy + by + 4) % 4; Prefs.sortDown = Prefs.sortBy != 0 }
+    OptionRow("Sort by", names[Prefs.sortBy], false, Modifier.focusRequester(focus), { turn(it) }) { turn(1) }
+    OptionRow("Order", if (Prefs.sortDown) ends[Prefs.sortBy].second else ends[Prefs.sortBy].first, false, step = { Prefs.sortDown = !Prefs.sortDown }) { Prefs.sortDown = !Prefs.sortDown }
+    OptionRow("View", if (Prefs.tvView == 0) "List" else "Cards", false, step = { Prefs.tvView = 1 - Prefs.tvView }) { Prefs.tvView = 1 - Prefs.tvView }
+    if (Prefs.tvView == 1) OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { Prefs.tvColumns = if (Prefs.tvColumns >= 6) 3 else Prefs.tvColumns + 1 }
+    OptionRow("Done", null, false) { leave() }
+}
+
+/** Cards or a list, with headings in between. */
+@Composable
+private fun TvGrid(content: androidx.compose.foundation.lazy.grid.LazyGridScope.(Int) -> Unit) {
+    val n = if (Prefs.tvView == 0) 1 else Prefs.tvColumns
+    LazyVerticalGrid(GridCells.Fixed(n), Modifier.fillMaxSize(), contentPadding = PaddingValues(44.dp, 0.dp, 44.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(if (n == 1) 4.dp else 8.dp)) { content(n) }
+}
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.wide(key: String, content: @Composable () -> Unit) = item(key = key, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { content() }
+@Composable private fun TvHeading(text: String) = Text(text, Modifier.padding(5.dp, 12.dp, 5.dp, 2.dp), color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+
+/** One video, as a card or as a line with everything about it. */
+@Composable
+private fun TvVideo(v: VideoItem, title: String, detail: String, remote: Remote, target: String, list: Boolean, badge: String? = null, done: Boolean = false, seen: Float = seen(v.path)) {
     val ctx = LocalContext.current
-    Focusable({ if (open != null) open() else PlayerActivity.open(ctx, path) }, modifier.then(width).onFocusChanged { if (it.hasFocus) focused() }, grow = 1.07f, onHold = onHold) { on ->
-        Column(Modifier.padding(3.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(15.dp))) {
-                Thumb(path, Modifier.fillMaxSize())
-                if (seen > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(filled(seen)).height(4.dp).background(Glow))
+    val open = { PlayerActivity.open(ctx, v.path) }
+    if (!list) { TvCard("v" + v.path, remote, target, v.path, title, detail, seen, Modifier.fillMaxWidth(), badge, done, 2, { remote.menu(v) }, {}, open); return }
+    val id = "v" + v.path
+    Focusable(open, (if (id == target) Modifier.focusRequester(remote.focus) else Modifier).fillMaxWidth().onFocusChanged { if (it.hasFocus) remote.last = id }.onPreviewKeyEvent { e -> if (e.key == Key.Menu) { if (e.type == KeyEventType.KeyUp) remote.menu(v); true } else false }, RoundedCornerShape(18.dp), Color.Transparent, Paper, 1.015f, { remote.menu(v) }) { on ->
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(124.dp, 70.dp).clip(RoundedCornerShape(11.dp))) {
+                Thumb(v.path, Modifier.fillMaxSize())
+                if (seen > 0) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(7.dp).height(3.dp).clip(CircleShape).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(filled(seen)).fillMaxHeight().background(Glow)) }
             }
-            Text(title, Modifier.padding(9.dp, 7.dp), color = if (on) Ink else Paper, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(horizontal = 18.dp)) {
+                Text(title, color = if (on) Ink else Paper, fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(detail, Modifier.padding(top = 3.dp), color = if (on) Ink.copy(alpha = 0.7f) else Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (done) Icon(painterResource(R.drawable.ic_check), "Watched", Modifier.padding(end = 10.dp).size(20.dp), tint = if (on) Ink else AccentText)
         }
     }
 }
 
 @Composable
-private fun TvPlace(name: String, icon: Int, modifier: Modifier, focused: () -> Unit, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Focusable(onClick, modifier.width(196.dp).onFocusChanged { if (it.hasFocus) focused() }, onHold = onHold) { on ->
-    Row(Modifier.padding(16.dp, 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = if (on) Ink else AccentText)
-        Text(name, Modifier.padding(start = 12.dp), color = if (on) Ink else Paper, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun TvAll(kind: Kind, d: HomeData, remote: Remote, go: (Place) -> Unit) {
+    val videos = remember(d, kind, Prefs.sortBy, Prefs.sortDown) { Library.sort(if (kind == Kind.MOVIES) d.movies else d.videos) }
+    val start = if (kind == Kind.SERIES) "s" + d.series.firstOrNull()?.title else "v" + videos.firstOrNull()?.path
+    val target = remember { remote.last ?: start }
+    LaunchedEffect(Unit) { remote.focus.requestFocusSafely() }
+    TvGrid { n ->
+        wide("title") { TvTitle(kind.label, if (kind == Kind.SERIES) "${d.series.size}" else folderLine(videos), kind != Kind.SERIES) }
+        if (kind == Kind.SERIES) items(d.series, key = { it.title }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(1) }) { s ->
+            if (n > 1) TvCard("s" + s.title, remote, target, s.next.path, s.title, "${s.episodes.size} episodes", modifier = Modifier.fillMaxWidth()) { go(Place.Show(s.title)) }
+            else OptionRow(s.title, "${s.episodes.size} episodes", false, if ("s" + s.title == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Show(s.title)) }
+        } else items(videos, key = { it.path }) { v -> TvVideo(v, if (kind == Kind.MOVIES || n > 1) v.name.title else v.title, if (kind == Kind.MOVIES || n > 1) short(v) else facts(v, true), remote, target, n == 1) }
     }
 }
 
 @Composable
-private fun TvShow(title: String, refresh: Int) {
-    val s = rememberHomeData(refresh)?.series?.firstOrNull { it.title == title } ?: return
-    val first = remember { FocusRequester() }
-    val next = remember(s, refresh) { s.next }
-    val film = rememberFilm(s.title, remember(s) { s.year }, true)
-    LaunchedEffect(Unit) { first.requestFocusSafely() }
-    Column(Modifier.fillMaxSize()) {
-        Text(s.title, Modifier.padding(48.dp, 30.dp, 48.dp, 0.dp), color = Paper, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, "${s.episodes.size} episodes", longTime(s.episodes.sumOf { it.duration })).joinToString(" · "), Modifier.padding(48.dp, 4.dp), color = Quiet, fontSize = 15.sp)
-        film?.let { FilmFacts(it, Modifier.padding(48.dp, 8.dp).widthIn(max = 760.dp)) }
-        LazyVerticalGrid(GridCells.Fixed(4), contentPadding = PaddingValues(48.dp, 14.dp, 48.dp, 30.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(s.episodes, key = { it.path }) { v ->
-                val r = remember(refresh) { Resume.get(v.path) }
-                TvVideo(v.path, listOfNotNull(film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")?.let { "${v.name.episode}. $it" } ?: episodeText(v.name), longTime(v.duration), if (Seen.finished(v.path)) "Watched" else null).joinToString(" · "), r?.let { it.pos.toFloat() / it.dur } ?: 0f, if (v == next) Modifier.focusRequester(first) else Modifier, Modifier.fillMaxWidth()) {}
+private fun TvShow(show: Series?, refresh: Int, remote: Remote, gone: () -> Unit) {
+    if (show == null) { LaunchedEffect(Unit) { gone() }; return }
+    val next = remember(show, refresh) { show.next }
+    val film = rememberFilm(show.title, remember(show) { show.year }, true)
+    val target = remember(show.title) { "v" + next.path } // always the episode that comes next
+    LaunchedEffect(Unit) { remote.focus.requestFocusSafely() }
+    TvGrid { n ->
+        wide("title") { TvTitle(show.title, listOfNotNull(if (show.seasons > 1) "${show.seasons} seasons" else null, "${show.episodes.size} episodes", longTime(show.episodes.sumOf { it.duration }).takeIf { show.episodes.all { e -> e.duration > 0 } }, sizeText(show.episodes.sumOf { it.size })).joinToString("  ·  "), false) }
+        if (film != null) wide("film") { FilmFacts(film, Modifier.padding(5.dp, 0.dp, 5.dp, 6.dp).widthIn(max = 760.dp)) }
+        show.episodes.groupBy { it.name.season }.forEach { (season, list) ->
+            if (show.seasons > 1) wide("season$season") { TvHeading("Season ${season ?: 1}") }
+            items(list, key = { it.path }) { v ->
+                val name = film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")
+                TvVideo(v, if (n == 1) listOfNotNull("${v.name.episode}", name ?: "Episode").joinToString(if (name != null) ". " else " ") else name ?: "Episode ${v.name.episode}", facts(v), remote, target, n == 1, "${v.name.episode}", remember(refresh) { Seen.finished(v.path) }, remember(refresh) { seen(v.path) })
             }
         }
     }
 }
 
 @Composable
-private fun TvFolder(place: Place.Folder, refresh: Int, light: (Spot) -> Unit, go: (Place) -> Unit) {
+private fun TvFolder(dir: File, d: HomeData, refresh: Int, remote: Remote, go: (Place) -> Unit) {
+    val entries by produceState<List<Entry>?>(null, dir, refresh, Resume.edits) { value = withContext(Dispatchers.IO) { Library.list(dir, d.byPath.keys) } }
+    val all = entries ?: return
+    val folders = all.filter { it.isDir && !Prefs.isHidden(it.file.path) }
+    val videos = remember(all, d, Prefs.sortBy, Prefs.sortDown) { Library.sort(all.filter { !it.isDir }.map { d.byPath[it.file.path] ?: VideoParts.item(it.file.path) }) }
+    val target = remember(dir) { remote.last ?: videos.firstOrNull()?.let { "v" + it.path } ?: ("f" + folders.firstOrNull()?.file?.path) }
+    LaunchedEffect(dir) { remote.focus.requestFocusSafely() }
+    TvGrid { n ->
+        wide("title") { TvTitle(niceFolder(dir.path), if (videos.isEmpty()) "" else folderLine(videos), true) }
+        if (all.isEmpty()) wide("empty") { Text("No videos in this folder.", Modifier.padding(5.dp), color = Quiet, fontSize = 16.sp) }
+        // The videos of this folder first: they are what it was opened for
+        items(videos, key = { it.path }) { v -> TvVideo(v, if (n == 1) v.title else v.name.title, if (n == 1) facts(v) else short(v), remote, target, n == 1) }
+        if (folders.isNotEmpty()) {
+            if (videos.isNotEmpty()) wide("folders") { TvHeading("Folders") }
+            items(folders, key = { "f" + it.file.path }) { e ->
+                val inside = remember(d, e) { d.videos.filter { it.path.startsWith(e.file.path + "/") } }
+                if (n > 1) TvFolderCard("f" + e.file.path, remote, target, e.file.path, inside, {}, null, Modifier.fillMaxWidth()) { go(Place.Folder(e.file)) }
+                else OptionRow(niceFolder(e.file.path), folderLine(inside), false, if ("f" + e.file.path == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Folder(e.file)) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- hold OK on a video
+
+private enum class Ask { MENU, RENAME, DELETE }
+
+@Composable
+private fun TvMenu(v: VideoItem, isFilm: Boolean, close: () -> Unit) = Sheet(null, close) { leave ->
     val ctx = LocalContext.current
-    val entries by produceState<List<Entry>?>(null, place, refresh) { value = withContext(Dispatchers.IO) { Library.list(place.dir, Library.videos(ctx).map { it.path }.toSet()) } }
-    val list = entries ?: return
-    val first = remember(place) { FocusRequester() }
-    LaunchedEffect(place) { if (list.isNotEmpty()) first.requestFocusSafely() }
-    Column(Modifier.fillMaxSize()) {
-        Text(place.name, Modifier.padding(48.dp, 30.dp, 48.dp, 6.dp), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (list.isEmpty()) Text("No videos in this folder.", Modifier.padding(horizontal = 48.dp), color = Quiet, fontSize = 16.sp)
-        LazyVerticalGrid(GridCells.Fixed(4), contentPadding = PaddingValues(48.dp, 14.dp, 48.dp, 30.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(list, key = { it.file.path }) { e ->
-                val m = if (e == list.first()) Modifier.focusRequester(first) else Modifier
-                if (e.isDir) TvPlace(e.file.name, R.drawable.ic_folder, m, { light(Spot(e.file.name, "")) }) { go(Place.Folder(e.file, e.file.name)) }
-                else {
-                    val r = remember(refresh) { Resume.get(e.file.path) }
-                    TvVideo(e.file.path, niceName(e.file.nameWithoutExtension), r?.let { it.pos.toFloat() / it.dur } ?: 0f, m, Modifier.fillMaxWidth()) { light(Spot(niceName(e.file.nameWithoutExtension), "")) }
-                }
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf(Ask.MENU) }
+    var wrong by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val place = remember { Resume.get(v.path) }
+    val focus = remember(step) { FocusRequester() }
+    LaunchedEffect(step) { focus.requestFocusSafely() }
+    fun change(to: Ask) { if (VideoFiles.allowed(ctx)) { wrong = null; step = to } else wrong = "Allow file access for Pulse Player in the TV's settings first." }
+    Text(v.title, color = Paper, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(facts(v, true), Modifier.padding(top = 3.dp, bottom = 12.dp), color = Quiet, fontSize = 13.sp, maxLines = 2)
+    (if (isFilm) rememberFilm(v.name.title, v.name.year, false) else null)?.let { FilmFacts(it, Modifier.padding(bottom = 10.dp)) }
+    wrong?.let { Text(it, Modifier.padding(bottom = 10.dp), color = AccentText, fontSize = 14.sp) }
+    when (step) {
+        Ask.MENU -> {
+            OptionRow(if (place != null) "Resume" else "Play", place?.let { formatTime(it.pos) }, false, Modifier.focusRequester(focus)) { leave(); PlayerActivity.open(ctx, v.path) }
+            if (place != null) OptionRow("Start over", null, false) { leave(); Resume.forget(v.path); PlayerActivity.open(ctx, v.path) }
+            if (place != null && place.time > 0) OptionRow("Remove from Continue watching", null, false) { leave(); Resume.unlist(v.path) }
+            OptionRow("Rename", null, false) { change(Ask.RENAME) }
+            OptionRow("Delete", null, false) { change(Ask.DELETE) }
+        }
+        Ask.RENAME -> {
+            val name = remember { File(v.path).nameWithoutExtension }
+            var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(name, androidx.compose.ui.text.TextRange(name.length))) }
+            fun save() { if (busy) return; busy = true; scope.launch { wrong = VideoFiles.rename(ctx, v.path, text.text); busy = false; if (wrong == null) leave() } }
+            androidx.compose.foundation.text.BasicTextField(
+                text, { text = it.copy(text = it.text.replace('\n', ' ')) }, Modifier.fillMaxWidth().focusRequester(focus).clip(RoundedCornerShape(16.dp)).background(RaisedMore).padding(16.dp, 13.dp), maxLines = 4,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Paper, fontSize = 16.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(AccentText),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done), keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() })
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(10.dp, Alignment.End)) { Chip("Cancel", false) { step = Ask.MENU }; Chip("Rename", true) { save() } }
+        }
+        Ask.DELETE -> {
+            Text("Delete this video?", Modifier.padding(bottom = 12.dp), color = Paper, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp, Alignment.End)) {
+                Box(Modifier.focusRequester(focus)) { Chip("Cancel", false) { step = Ask.MENU } }
+                Chip("Delete", true) { if (!busy) { busy = true; scope.launch { if (VideoFiles.delete(ctx, v.path)) leave() else wrong = "This video cannot be deleted."; busy = false } } }
             }
         }
     }
@@ -254,6 +500,16 @@ private fun TvHidden(refresh: Int) {
 }
 
 @Composable
+private fun TvButtons() {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { first.requestFocusSafely() }
+    Column(Modifier.fillMaxHeight().width(520.dp).padding(bottom = 26.dp).verticalScroll(rememberScrollState()).padding(48.dp, 30.dp, 0.dp, 10.dp), Arrangement.spacedBy(4.dp)) {
+        Text("Player buttons", Modifier.padding(bottom = 10.dp), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+        TvButton.entries.forEachIndexed { i, b -> OptionRow(b.label, if (b.shown) "Shown" else "Hidden", false, if (i == 0) Modifier.focusRequester(first) else Modifier, step = { b.show(!b.shown) }) { b.show(!b.shown) } }
+    }
+}
+
+@Composable
 private fun TvOptions(go: (Place) -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocusSafely() }
@@ -262,10 +518,18 @@ private fun TvOptions(go: (Place) -> Unit) {
     var link by remember { mutableStateOf(false) }
     if (link) LinkDialog { link = false }
     fun onOff(v: Boolean) = if (v) "On" else "Off"
-    Column(Modifier.fillMaxHeight().width(520.dp).padding(48.dp, 30.dp, 0.dp, 20.dp), Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxHeight().width(520.dp).padding(bottom = 26.dp).verticalScroll(rememberScrollState()).padding(48.dp, 30.dp, 0.dp, 10.dp), Arrangement.spacedBy(4.dp)) {
         Text("Settings", Modifier.padding(bottom = 10.dp), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
         OptionRow("Theme", themeNames[Prefs.theme], false, Modifier.focusRequester(focus), { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { Prefs.theme = (Prefs.theme + 1) % 3 }
+        fun tint(by: Int) { Prefs.accent = (Prefs.accent + by + accents.size) % accents.size }
+        OptionRow("Accent colour", accent.name, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { tint(1) }
         OptionRow("Frosted glass effect", onOff(Prefs.frosted), false) { Prefs.frosted = !Prefs.frosted }
+        fun rows(v: Boolean) = if (v) "Show all" else "One row"
+        OptionRow("Series on the first page", rows(Prefs.tvSeries), false, step = { Prefs.tvSeries = !Prefs.tvSeries }) { Prefs.tvSeries = !Prefs.tvSeries }
+        OptionRow("Movies on the first page", rows(Prefs.tvMovies), false, step = { Prefs.tvMovies = !Prefs.tvMovies }) { Prefs.tvMovies = !Prefs.tvMovies }
+        OptionRow("All videos on the first page", rows(Prefs.tvVideos), false, step = { Prefs.tvVideos = !Prefs.tvVideos }) { Prefs.tvVideos = !Prefs.tvVideos }
+        OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { Prefs.tvColumns = if (Prefs.tvColumns >= 6) 3 else Prefs.tvColumns + 1 }
+        OptionRow("Player buttons", TvButton.entries.count { !it.shown }.let { if (it == 0) "All shown" else "$it hidden" }, false) { go(Place.Buttons) }
         OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { Prefs.seekStep = 10 }
         OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }

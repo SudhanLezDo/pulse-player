@@ -34,7 +34,7 @@ import java.util.Locale
 import kotlin.math.log2
 
 enum class TrackType { AUDIO, SUBTITLE }
-data class Track(val type: TrackType, val id: String, val label: String, val selected: Boolean)
+data class Track(val type: TrackType, val id: String, val label: String, val selected: Boolean, val lang: String = "")
 
 /** Size of the centred picture and of the screen, in pixels. */
 data class Picture(val w: Float, val h: Float, val viewW: Float, val viewH: Float)
@@ -45,6 +45,8 @@ interface EngineListener {
     fun onVideo(width: Float, height: Float, fps: Float)
     fun onEnded()
     fun onFail(message: String)
+    /** The device's own decoder loses many pictures; [kind] names the sort of video. */
+    fun onSlow(kind: String)
 }
 
 interface Engine {
@@ -80,6 +82,9 @@ interface Engine {
     fun place(p: Picture)
     fun release()
 }
+
+/** "eng" and "en" are the same language. */
+private fun shortLanguage(code: String?): String = code?.takeIf { it.isNotBlank() && it != "und" }?.let { Locale.forLanguageTag(it).language }.orEmpty()
 
 private fun languageName(code: String?): String? =
     code?.takeIf { it.isNotBlank() && it != "und" }?.let { Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
@@ -140,7 +145,18 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
                     val groups = t.groups.filter { it.type == type }
                     if (groups.isNotEmpty() && groups.none { it.isSupported }) return fail("unsupported track")
                 }
+                if (Slow.has(kind())) return listener.onSlow(kind())
                 listener.onTracks()
+            }
+        })
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            private var bad = 0
+            override fun onDroppedVideoFrames(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, dropped: Int, ms: Long) {
+                android.util.Log.i("PulsePlayer", "lost $dropped pictures in $ms ms, ${kind()}")
+                // Told after every 50 lost pictures. Quickly again and again = this way of playing does not work here
+                if (dropped < 40 || scrubbing || player.playbackParameters.speed > 1.3f || android.os.SystemClock.uptimeMillis() - movedAt < 4000) return
+                bad = if (ms < 20_000) bad + (if (ms < 9_000) 2 else 1) else 0
+                if (bad >= 2 && !failed) { failed = true; listener.onSlow(kind()) }
             }
         })
         applySubtitleStyle()
@@ -168,7 +184,7 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
                     else -> return@forEachIndexed
                 }
                 for (i in 0 until g.length) if (g.isTrackSupported(i)) {
-                    out += Track(type, "$gi:$i", label(g.getTrackFormat(i), out.count { it.type == type } + 1), g.isTrackSelected(i))
+                    out += Track(type, "$gi:$i", label(g.getTrackFormat(i), out.count { it.type == type } + 1), g.isTrackSelected(i), shortLanguage(g.getTrackFormat(i).language))
                 }
             }
             return out
@@ -189,22 +205,26 @@ class ExoEngine(ctx: Context, host: FrameLayout, private val listener: EngineLis
                 "ttml" -> MimeTypes.APPLICATION_TTML
                 else -> return@mapNotNull null
             }
-            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f)).setMimeType(mime).setLabel(f.name)
-                .setSelectionFlags(if (f == subtitles.first()) C.SELECTION_FLAG_DEFAULT else 0).build()
+            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f)).setMimeType(mime).setLabel(f.name).build()
         }
         val parsed = if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri)
         player.setMediaItem(MediaItem.Builder().setUri(parsed).setSubtitleConfigurations(configs).build(), startMs)
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() // off until the player asks for one
         player.prepare()
         player.playWhenReady = true
     }
 
-    override fun setPlaying(play: Boolean) { player.playWhenReady = play }
+    private var movedAt = android.os.SystemClock.uptimeMillis()
+    private var scrubbing = false
+    private fun kind() = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.getTrackFormat(0)?.let { f -> "${f.sampleMimeType} ${if (f.width > 2600) "4K" else "HD"} ${f.codecs.orEmpty().split(".").take(2).joinToString(".")}" }.orEmpty()
+    override fun setPlaying(play: Boolean) { movedAt = android.os.SystemClock.uptimeMillis(); player.playWhenReady = play }
     override fun seekTo(ms: Long, rough: Boolean) {
+        movedAt = android.os.SystemClock.uptimeMillis()
         player.setSeekParameters(if (rough) androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC else androidx.media3.exoplayer.SeekParameters.EXACT)
         player.seekTo(ms)
     }
     override val settled get() = player.playbackState == Player.STATE_READY
-    override fun setScrubbing(on: Boolean) = player.setScrubbingModeEnabled(on)
+    override fun setScrubbing(on: Boolean) { scrubbing = on; movedAt = android.os.SystemClock.uptimeMillis(); player.setScrubbingModeEnabled(on) }
     override fun setSpeed(speed: Float) = player.setPlaybackSpeed(speed)
 
     override fun setBoost(percent: Int) {
@@ -323,7 +343,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
         val options = mapOf(
             "config" to "no", "profile" to "fast", "vo" to "gpu", "gpu-context" to "android", "opengl-es" to "yes",
             "hwdec" to "mediacodec,mediacodec-copy", "hwdec-codecs" to "all", "ao" to "audiotrack,opensles",
-            "keep-open" to "yes", "idle" to "yes", "force-window" to "no", "input-default-bindings" to "no", "osc" to "no",
+            "keep-open" to "yes", "idle" to "yes", "sid" to "no", "force-window" to "no", "input-default-bindings" to "no", "osc" to "no",
             "osd-level" to "0", "save-position-on-quit" to "no", "sub-fonts-dir" to Fonts.dir.path, "volume-max" to "300",
             "demuxer-max-bytes" to "48MiB", "demuxer-max-back-bytes" to "16MiB", // a 2 GB TV has little to spare
             "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes"
@@ -383,7 +403,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
             loaded = true
             buffering = false
             mpv.setPropertyString("start", "none")
-            subtitleFiles.forEachIndexed { i, f -> mpv.command(arrayOf("sub-add", f.path, if (i == 0) "select" else "auto", f.name)) }
+            subtitleFiles.forEach { f -> mpv.command(arrayOf("sub-add", f.path, "auto", f.name)) }
             readTracks()
             listener.onPlayState()
         }
@@ -424,7 +444,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
                 languageName(s("lang")), s("title"), s("codec")?.uppercase(),
                 if (type == TrackType.AUDIO) s("demux-channel-count")?.let { "$it ch" } else null
             ).distinct().joinToString(" · ")
-            out += Track(type, id, label.ifBlank { "Track $id" }, s("selected") == "yes")
+            out += Track(type, id, label.ifBlank { "Track $id" }, s("selected") == "yes", shortLanguage(s("lang")))
         }
         tracks = out
         listener.onTracks()

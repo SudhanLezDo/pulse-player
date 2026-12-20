@@ -285,6 +285,7 @@ private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> 
 private fun act(p: PlayerActivity, c: Control) = when (c) {
     Control.QUEUE -> p.openPanel(Panel.QUEUE)
     Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
+    Control.SUB_STYLE -> p.openPanel(Panel.SUB_STYLE)
     Control.SOUND -> p.openPanel(Panel.AUDIO)
     Control.LOCK -> p.lock(true)
     Control.ROTATE -> p.rotate()
@@ -312,7 +313,7 @@ private fun SubtitleFrame(p: PlayerActivity) {
         with(d) {
             val top = r.bottom - h
             val label = 34.dp.toPx(); val gap = 10.dp.toPx()
-            Box(Modifier.offset((r.centerX() - w / 2).toDp(), top.toDp()).size(w.toDp(), h.toDp()).border(2.dp, Glow, RoundedCornerShape(16.dp)).background(Color(0x1FFFB877), RoundedCornerShape(16.dp)))
+            Box(Modifier.offset((r.centerX() - w / 2).toDp(), top.toDp()).size(w.toDp(), h.toDp()).border(2.dp, Glow, RoundedCornerShape(16.dp)).background(Glow.copy(alpha = 0.12f), RoundedCornerShape(16.dp)))
             Row(Modifier.align(Alignment.TopCenter).offset(y = (if (top > label + gap * 2) top - label - gap else r.bottom + gap).toDp()), Arrangement.spacedBy(8.dp)) {
                 Amount("Size", Prefs.subSize); Amount("Height", Prefs.subPosition)
             }
@@ -375,7 +376,7 @@ fun SliderLine(name: String, value: String, v: Float, range: ClosedFloatingPoint
 
 @Composable
 private fun Choice(text: String, selected: Boolean, note: String? = null, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f, onClick = onClick).background(animateColorAsState(if (selected) Color(0x26FFB877) else Color.Transparent, Motion.fade(), label = "back").value).padding(12.dp, 11.dp),
+    Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f, onClick = onClick).background(animateColorAsState(if (selected) Glow.copy(alpha = 0.15f) else Color.Transparent, Motion.fade(), label = "back").value).padding(12.dp, 11.dp),
     verticalAlignment = Alignment.CenterVertically
 ) {
     Column(Modifier.weight(1f)) {
@@ -425,7 +426,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
             Panel.QUEUE -> items(p.list) { path ->
                 val n = remember(path) { VideoName.parse(path.substringAfterLast('/').substringBeforeLast('.')) }
                 val now = path == p.uri
-                Row(Modifier.fillMaxWidth().press(RoundedCornerShape(18.dp), depth = 0.97f) { p.play(path) }.background(if (now) Color(0x26FFB877) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().press(RoundedCornerShape(18.dp), depth = 0.97f) { p.play(path) }.background(if (now) Glow.copy(alpha = 0.15f) else Color.Transparent).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Thumb(path, Modifier.size(96.dp, 56.dp).clip(RoundedCornerShape(13.dp)))
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(n.episode?.let { "Episode $it" } ?: n.text, color = if (now) Glow else Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

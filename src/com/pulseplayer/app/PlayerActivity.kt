@@ -73,6 +73,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     val frost = VideoFrost()
     val previews by lazy { Previews(this) }
     var uri = ""; private set
+    private var choseTracks = false
     private var newSubtitle: File? = null // just downloaded: switch it on
     var list by mutableStateOf<List<String>>(emptyList()); private set
     val number get() = list.indexOf(uri) + 1
@@ -169,6 +170,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     private fun load(path: String) {
         saveProgress()
         uri = path
+        ShowStore.enter(path)
+        ShowStore.speed(path)?.let { speed = it }
         val local = path.startsWith("/")
         title = if (local) File(path).nameWithoutExtension else displayName(Uri.parse(path))
         list = if (local) Library.siblings(path) else emptyList()
@@ -180,7 +183,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         OnlineSubs.reset(path, title)
         subDelay = 0; audioDelay = 0; error = null; startedOnMpv = false
         videoW = 0f; videoH = 0f; picture = null
-        bars = Bars(); cancelScrub(); previews.open(path) { bars = it; place() }
+        bars = Bars(); cancelScrub(); previews.open(path, look = !isTv) { bars = it; place() } // a TV has one video chip, and it is needed for the start
         resumeAt = Resume.get(path)?.pos ?: 0
         Seen.open(path)
         if (resumeAt > 0 && Prefs.askResume) {
@@ -204,7 +207,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     private fun open(mpv: Boolean, at: Long) {
         closeEngine()
-        startedOnMpv = mpv
+        startedOnMpv = mpv; choseTracks = false
         tracks = emptyList(); buffering = true; playing = true; position = at; duration = 0; error = null
         val e = try {
             if (mpv) MpvEngine(this, videoHost, this) else ExoEngine(this, videoHost, this)
@@ -243,10 +246,17 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onTracks() {
         val e = engine ?: return
         tracks = e.tracks
+        if (tracks.isEmpty()) return
+        // Once per video: what was chosen for it, or for another episode of the same series
+        if (!choseTracks) {
+            choseTracks = true
+            ShowStore.wanted(uri, TrackType.AUDIO, tracks)?.let { if (!it.selected) e.select(TrackType.AUDIO, it.id) }
+            if (newSubtitle == null) ShowStore.wanted(uri, TrackType.SUBTITLE, tracks)?.let { if (!it.selected) e.select(TrackType.SUBTITLE, it.id) }
+        }
         val wanted = newSubtitle ?: return
         val t = tracks.firstOrNull { it.type == TrackType.SUBTITLE && it.label.contains(wanted.name) } ?: return
         newSubtitle = null
-        if (!t.selected) e.select(TrackType.SUBTITLE, t.id)
+        select(TrackType.SUBTITLE, t.id)
     }
     override fun onVideo(width: Float, height: Float, fps: Float) {
         val first = videoW == 0f
@@ -260,6 +270,12 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         Resume.save(uri, title, duration, duration)
         if (sleep < 0) { finish(); return }
         if (Prefs.autoNext && hasNext) root.post { skip(1) } else finish()
+    }
+    /** Automatic: go on in the other way, at the same place, and begin like that next time. */
+    override fun onSlow(kind: String) {
+        if (Prefs.engine != 0) return
+        Slow.add(kind)
+        root.post { if (!startedOnMpv && !isFinishing) open(true, engine?.position?.takeIf { it > 0 } ?: resumeAt) }
     }
     override fun onFail(message: String) {
         // Posted, because the engine must not be released inside its own callback
@@ -433,7 +449,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         }.onFailure { go(Thumbs.ready(uri), 0f, 0f) }
     }
     fun restart() { Resume.forget(uri); engine?.seekTo(0); engine?.setPlaying(true); position = 0 }
-    fun changeSpeed(v: Float) { speed = v.coerceIn(0.25f, 4f); engine?.setSpeed(speed) }
+    fun changeSpeed(v: Float) { speed = v.coerceIn(0.25f, 4f); ShowStore.speedChanged(uri, speed); engine?.setSpeed(speed) }
     fun changeBoost(v: Int) { boost = v.coerceIn(100, 200); engine?.setBoost(boost) }
 
     /** One scale: up to 100 is the device's own volume, 100 to 200 makes the sound louder than that. */
@@ -467,8 +483,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun lock(on: Boolean) { locked = on; if (on) showLock() else lockShown = false; show(if (on) Screen.HIDDEN else Screen.CONTROLS) }
     fun changeSubDelay(v: Long) { subDelay = v; engine?.setSubtitleDelay(v) }
     fun changeAudioDelay(v: Long) { audioDelay = v; engine?.setAudioDelay(v) }
-    fun select(type: TrackType, id: String?) { engine?.select(type, id) }
-    fun subtitleStyleChanged() { engine?.applySubtitleStyle() }
+    fun select(type: TrackType, id: String?) { ShowStore.chose(uri, type, tracks.firstOrNull { it.type == type && it.id == id }); engine?.select(type, id) }
+    fun subtitleStyleChanged() { ShowStore.lookChanged(); engine?.applySubtitleStyle() }
 
     // ---- online subtitles
     fun findSubtitles() {
@@ -606,7 +622,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             }
             e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> seekBy(-seekStep(e.repeatCount))
             e.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> seekBy(seekStep(e.repeatCount))
-            e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> show(Screen.CONTROLS)
+            e.keyCode == KeyEvent.KEYCODE_DPAD_UP || e.keyCode == KeyEvent.KEYCODE_DPAD_DOWN -> if (e.repeatCount == 0) show(Screen.CONTROLS)
             else -> return false
         }
         return true
@@ -634,6 +650,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onStart() {
         super.onStart()
         inFront = true
+        ShowStore.enter(uri)
         if (engine != null) { root.removeCallbacks(tick); root.post(tick) }
         if (resumeOnReturn) engine?.setPlaying(true)
         resumeOnReturn = false
@@ -644,6 +661,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         resumeOnReturn = engine?.playing == true
         engine?.setPlaying(false)
         inFront = false
+        ShowStore.leave()
         hold(false)
         root.removeCallbacks(tick)
     }

@@ -16,6 +16,11 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - On phones the subtitle never moves when the controls show (normal height 12 %, just above the seek bar); only the TV lifts it.
 - Next / previous on phones: `PlayerActivity.Turn` + `PageTurn` in `PhonePlayer.kt` (copy of the last frame slides out, the next thumbnail slides in, then melts into the video). mpv draws on a full-screen surface, so its copy is the whole screen (`surfaceIsPicture`).
 - Watch page: Series and Movies in rows (`seriesRows`, `movieRows`; 0 = swipe, 9 = all), a tap on the name opens `ShelfPage`; All videos is folded (`allOpen`) when there are series or movies.
+- `Shows.kt` (`ShowStore`): one memory per series (zoom, subtitle choice and look, sound track, speed). The look of a series is in `Prefs` only while its episode is open; `leave()` puts the general one back. Subtitles are off until chosen.
+- USB drives: many TVs do not list them in MediaStore, so `Library.videos` searches removable drives itself; `Facts` keeps length and height.
+- Background work (thumbnails, `Facts`) must wait while a video plays: the TV has one video chip. `onSlow` switches to mpv when ExoPlayer loses many pictures and `Slow` remembers the kind of video.
+- `TvHome.kt`: `TvFrame` is the focus look; `Remote` gives the focus back to the last card. `Sheet` ignores the OK press that opened it. TV player buttons: `TvButton` (can be hidden).
+- Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
 - Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

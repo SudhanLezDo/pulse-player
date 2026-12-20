@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
@@ -28,6 +29,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -86,14 +88,19 @@ class HomeData(recent: List<ResumeEntry>, val volumes: List<Volume>, everything:
     val folders = videos.groupBy { it.path.substringBeforeLast('/') }.toList()
     val series = Library.series(videos)
     private val inSeries = series.flatMap { s -> s.episodes.map { it.path } }.toSet()
-    val movies = videos.filter { it.duration > 50 * 60_000 && it.path !in inSeries }
+    val movies = videos.filter { (it.duration > 50 * 60_000 || (it.duration == 0L && it.size > 700_000_000)) && it.name.episode == null && it.path !in inSeries }
     val byPath = videos.associateBy { it.path }
 }
 
 @Composable
 fun rememberHomeData(refresh: Int): HomeData? {
     val ctx = LocalContext.current
-    return produceState<HomeData?>(null, refresh, Prefs.hiddenFolders, Resume.edits) { value = withContext(Dispatchers.IO) { HomeData(Resume.recent(), Library.volumes(ctx), Library.videos(ctx)) } }.value
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val data = produceState<HomeData?>(null, refresh, Prefs.hiddenFolders, Resume.edits) { value = withContext(Dispatchers.IO) { HomeData(Resume.recent(), Library.volumes(ctx), Library.videos(ctx)) } }.value
+    // Missing lengths are read in the background, newest video first
+    val missing = data?.videos?.count { it.height == 0 } ?: 0
+    LaunchedEffect(missing > 0, data?.videos?.size) { if (missing > 0) data?.let { Facts.fill(it.videos) { life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) } } }
+    return data
 }
 
 /** The two kinds of posters on the Watch page; each also has a page with all of them. */
@@ -639,7 +646,7 @@ private fun Field(value: String, hint: String, modifier: Modifier, go: () -> Uni
  * [content] gets the function that closes the card with its animation. [low] = on the bottom edge, else in the middle.
  */
 @Composable
-private fun Sheet(title: String?, close: () -> Unit, low: Boolean = false, content: @Composable ColumnScope.(() -> Unit) -> Unit) {
+internal fun Sheet(title: String?, close: () -> Unit, low: Boolean = false, content: @Composable ColumnScope.(() -> Unit) -> Unit) {
     val state = remember { MutableTransitionState(false).apply { targetState = true } }
     val leave = { state.targetState = false }
     LaunchedEffect(state.currentState, state.targetState) { if (!state.currentState && !state.targetState) close() }
@@ -649,8 +656,14 @@ private fun Sheet(title: String?, close: () -> Unit, low: Boolean = false, conte
         val change = rememberTransition(state, "sheet")
         val light = Motion.fade<Float>()
         val dim = change.animateFloat({ light }, label = "dim") { if (it) 0.55f else 0f }
+        // On a TV the popup opens while OK is still held. That press belongs to the card, not to the first button in here.
+        var fresh by remember { mutableStateOf(false) }
         Box(
-            Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = dim.value.coerceIn(0f, 1f)) }.pointerInput(Unit) { detectTapGestures { leave() } }.safeDrawingPadding().padding(if (low) 10.dp else 24.dp),
+            Modifier.onPreviewKeyEvent { e ->
+                val ok = e.nativeKeyEvent.keyCode in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)
+                if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && e.nativeKeyEvent.repeatCount == 0) fresh = true
+                ok && !fresh
+            }.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = dim.value.coerceIn(0f, 1f)) }.pointerInput(Unit) { detectTapGestures { leave() } }.safeDrawingPadding().padding(if (low) 10.dp else 24.dp),
             if (low) Alignment.BottomCenter else Alignment.Center
         ) {
             val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val away = Motion.quick<androidx.compose.ui.unit.IntOffset>()
@@ -858,6 +871,13 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Look") {
                 ChipsLine("Theme") { themeNames.forEachIndexed { i, n -> Chip(n, Prefs.theme == i) { Prefs.theme = i } } }
+                ChipsLine("Accent colour") {
+                    accents.forEachIndexed { i, a ->
+                        val on = Prefs.accent == i
+                        val ring by androidx.compose.animation.core.animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
+                        Box(Modifier.size(40.dp).press(CircleShape, a.name, 0.85f) { Prefs.accent = i }.border(ring.coerceAtLeast(0.dp), Paper, CircleShape).padding(5.dp).clip(CircleShape).background(if (palette.dark) a.bright else a.deep))
+                    }
+                }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
                 LinkLine("Subtitle style") { openStyle() }
                 LinkLine("Player buttons") { openButtons() }

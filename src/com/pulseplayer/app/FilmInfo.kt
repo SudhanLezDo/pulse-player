@@ -14,7 +14,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /** What the internet knows about a film or show. [episodes]: "season:episode" to its name. */
-class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>)
+class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>, val name: String = "")
 
 /**
  * IMDb rating, year and story from Cinemeta, the free service that also names films for the subtitle search.
@@ -53,14 +53,14 @@ object FilmInfo {
             if (name.isNotEmpty()) names.put("${e.optInt("season")}:${if (e.has("episode")) e.optInt("episode") else e.optInt("number")}", name)
         }
         val g = m.optJSONArray("genres") ?: m.optJSONArray("genre") ?: JSONArray()
-        return JSONObject().put("year", m.text("releaseInfo").ifEmpty { m.text("year") }.trimEnd('–', '-')).put("rating", m.text("imdbRating"))
+        return JSONObject().put("name", m.text("name")).put("year", m.text("releaseInfo").ifEmpty { m.text("year") }.trimEnd('–', '-')).put("rating", m.text("imdbRating"))
             .put("genres", (0 until minOf(g.length(), 3)).joinToString(", ") { g.getString(it) }).put("about", m.text("description")).put("episodes", names)
     }
 
     private fun read(f: File): Film? = runCatching {
         val j = JSONObject(f.readText())
         val e = j.getJSONObject("episodes")
-        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) })
+        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) }, j.optString("name"))
     }.getOrNull()
 }
 

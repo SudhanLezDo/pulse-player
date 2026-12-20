@@ -46,10 +46,12 @@ object VideoFiles {
     suspend fun delete(ctx: Context, path: String): Boolean = withContext(Dispatchers.IO) {
         val f = File(path)
         val size = f.length()
+        val beside = subtitlesOf(f)
         if (!f.delete() && f.exists()) return@withContext false
         Resume.sp.edit().remove(path).apply(); Seen.sp.edit().remove(path).apply(); ZoomStore.sp.edit().remove(path).apply(); BarStore.sp.edit().remove("$path|$size").apply()
         Library.privateSubs(ctx, path).deleteRecursively()
-        scan(ctx, listOf(path))
+        beside.forEach { it.delete() } // its subtitles are of no use without it
+        scan(ctx, listOf(path) + beside.map { it.path })
         true
     }
 

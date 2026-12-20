@@ -95,7 +95,7 @@ fun ComponentActivity.edgeToEdge(dark: Boolean = true) {
 
 // ---------------------------------------------------------------- colours: plain black or plain white, one warm accent, no gradients
 
-class Palette(
+data class Palette(
     val dark: Boolean, val ink: Color, val raised: Color, val raisedMore: Color, val paper: Color, val quiet: Color, val accentText: Color, val chip: Color,
     val paneTint: Color, val panePlain: Color, val rim: Color, val barTint: Color, val container: Color, val onContainer: Color
 )
@@ -110,8 +110,21 @@ val RaisedMore: Color @Composable get() = palette.raisedMore
 val Paper: Color @Composable get() = palette.paper
 val Quiet: Color @Composable get() = palette.quiet
 val AccentText: Color @Composable get() = palette.accentText
-val Glow = Color(0xFFFFB877)
-val OnGlow = Color(0xFF2E1700)
+/** The colour the app is accented with. [bright] for dark pages and over video, [deep] for text on white; [box] / [soft] are the pair behind the chosen tab. */
+class Accent(val name: String, val bright: Color, val onBright: Color, val deep: Color, val box: Color, val soft: Color)
+val accents = listOf(
+    Accent("Orange", Color(0xFFFFB877), Color(0xFF2E1700), Color(0xFF8F4B00), Color(0xFF55340F), Color(0xFFFFDCBD)),
+    Accent("Blue", Color(0xFF9CC9FF), Color(0xFF001C38), Color(0xFF0B5CAD), Color(0xFF123E68), Color(0xFFD3E5FF)),
+    Accent("Teal", Color(0xFF7FDCCB), Color(0xFF00201B), Color(0xFF006B5D), Color(0xFF0F4A42), Color(0xFFBFF3E8)),
+    Accent("Green", Color(0xFFA6DB8C), Color(0xFF0B2000), Color(0xFF356A1E), Color(0xFF2A4A1D), Color(0xFFD3F3C2)),
+    Accent("Yellow", Color(0xFFF3D36B), Color(0xFF231B00), Color(0xFF715C00), Color(0xFF4E400B), Color(0xFFFCE9A6)),
+    Accent("Red", Color(0xFFFFA79B), Color(0xFF3A0905), Color(0xFFB3261E), Color(0xFF652620), Color(0xFFFFDAD5)),
+    Accent("Pink", Color(0xFFFFADD2), Color(0xFF3A0722), Color(0xFFA2326E), Color(0xFF632A48), Color(0xFFFFD9E8)),
+    Accent("Purple", Color(0xFFCDBDFF), Color(0xFF1F0F4B), Color(0xFF6547B4), Color(0xFF41327A), Color(0xFFE7DEFF))
+)
+val accent: Accent get() = accents[Prefs.accent.coerceIn(accents.indices)]
+val Glow: Color get() = accent.bright
+val OnGlow: Color get() = accent.onBright
 
 val themeNames = listOf("System", "Light", "Dark")
 /** TVs often report "light" although their own menus are dark, so there "System" means dark. */
@@ -126,7 +139,8 @@ private val Figtree = androidx.compose.ui.text.font.FontFamily(listOf(400, 500, 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppTheme(dark: Boolean = true, content: @Composable () -> Unit) {
-    val p = if (dark) Night else Day
+    val a = accent
+    val p = remember(dark, a) { if (dark) Night.copy(accentText = a.bright, container = a.box, onContainer = a.soft) else Day.copy(accentText = a.deep, container = a.soft, onContainer = a.deep) }
     val base = if (dark) darkColorScheme() else androidx.compose.material3.lightColorScheme()
     CompositionLocalProvider(LocalPalette provides p) {
         androidx.compose.material3.MaterialExpressiveTheme(
@@ -345,11 +359,11 @@ class Previews(private val ctx: Context) {
     @Volatile private var wanted = -1L
 
     /** [found] is called on the main thread when the file has black bars of its own. */
-    fun open(p: String, found: (Bars) -> Unit) {
+    fun open(p: String, look: Boolean = true, found: (Bars) -> Unit) {
         path = p; wanted = -1; frame = null
         worker.post { cache.evictAll(); drop() }
         worker.post {
-            val bars = BarStore.get(p) ?: measure(p)?.also { BarStore.save(p, it) }
+            val bars = BarStore.get(p) ?: if (look) measure(p)?.also { BarStore.save(p, it) } else null
             if (bars != null && bars != Bars()) main.post { if (path == p) found(bars) }
         }
     }
@@ -429,7 +443,8 @@ object Thumbs {
     private val memory = object : LruCache<String, Bitmap>(24 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024 }
 
     fun ready(path: String): Bitmap? = memory.get(path)
-    suspend fun get(ctx: Context, path: String): Bitmap? = memory.get(path) ?: withContext(worker) { load(ctx, path) }?.also { memory.put(path, it) }
+    /** Waits while [may] is false: the page behind a playing video must not use the drive and the video chip. */
+    suspend fun get(ctx: Context, path: String, may: () -> Boolean = { true }): Bitmap? = memory.get(path) ?: withContext(worker) { while (!may()) delay(700); load(ctx, path) }?.also { memory.put(path, it) }
 
     /** Wide films often carry black bars inside the picture. Cut them off, so the film itself fills the card. */
     private fun trimBars(b: Bitmap): Bitmap {
@@ -485,9 +500,10 @@ object Thumbs {
 @Composable
 fun rememberThumb(path: String?): Bitmap? {
     val ctx = LocalContext.current
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     return produceState(path?.let { Thumbs.ready(it) }, path) {
         if (path == null) { value = null; return@produceState }
-        value = Thumbs.ready(path) ?: run { delay(120); Thumbs.get(ctx, path) } // scrolling past quickly starts no work
+        value = Thumbs.ready(path) ?: run { delay(120); Thumbs.get(ctx, path) { life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) } } // scrolling past quickly starts no work
     }.value
 }
 
@@ -631,7 +647,7 @@ fun speedText(v: Float) = (if (v * 100 % 10 < 0.5f) "%.1f" else "%.2f").format(v
 fun sizeText(b: Long) = if (b >= 1_000_000_000) "%.1f GB".format(b / 1e9) else if (b >= 10_000_000) "${b / 1_000_000} MB" else "%.1f MB".format(b / 1e6)
 /** "Big.Buck.Bunny.2008.720p" reads better as "Big Buck Bunny 2008". */
 fun niceName(raw: String): String = VideoName.parse(raw).text
-fun folderName(path: String): String = if (path.trimEnd('/') == "/storage/emulated/0") "Internal storage" else path.trimEnd('/').substringAfterLast('/')
+fun folderName(path: String): String = Library.names[path.trimEnd('/')] ?: if (path.trimEnd('/') == "/storage/emulated/0") "Internal storage" else path.trimEnd('/').substringAfterLast('/')
 /** "1 h 13 min" */
 fun longTime(ms: Long): String { val m = ms / 60_000; return if (m >= 60) "${m / 60} h ${m % 60} min" else if (m > 0) "$m min" else "${(ms / 1000).coerceAtLeast(0)} s" }
 fun episodeText(n: VideoName): String? = n.episode?.let { e -> if (n.season != null) "S${n.season} E$e" else "Episode $e" }

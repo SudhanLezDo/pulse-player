@@ -1,12 +1,12 @@
 # Pulse Player
 
-A video player for Android phones, Android TV and Google TV, with zoom to an exact percentage.
+An all-in-one video player for Android phones, Android TV and Google TV.
 
 **Download:** https://pulseapps-nu.vercel.app/player (Android 8.0 or newer). This is an early version.
 
 ## Features
 
-- Zoom from 25% to 400% in 1% steps, always centred, by pinching or with the TV remote. Remembered per video or per folder.
+- Zoom from 25% to 400% in 1% steps, always centred, by pinching or with the TV remote. Remembered per video, per series or per folder.
 - Two interfaces: touch gestures on phones, arrows and OK on TVs.
 - Live picture and preview frames while seeking.
 - Resume, next video in the folder, speed, sound up to 200%.

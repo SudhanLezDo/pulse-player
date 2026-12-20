@@ -1,7 +1,7 @@
 {
-  "versionCode": 14,
-  "versionName": "0.3.10",
+  "versionCode": 15,
+  "versionName": "0.4.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "ce01c3302ac7cda689bbc637d21d100f1d12ef937cc3db58d4b67ac0c0bbe48d",
-  "notes": "The Watch page shows your series and movies in rows; tap a name to see all of them. All videos is folded away until you open it. Next and previous now turn the page in the player."
+  "sha256": "7ac85661b6fe485569caff1cebea1adf2c16f946fad54a722bdb67c9619a9a33",
+  "notes": "New pages for the TV, also for videos on USB drives: series, movies, sorting, list or cards, and a menu on holding OK. What you set in one episode counts for the whole series. Subtitles are off until you switch them on. Smoother playing on TVs."
 }

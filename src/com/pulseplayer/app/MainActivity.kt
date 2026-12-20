@@ -60,6 +60,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    /** A drive was plugged in or taken out. */
+    private val drives = object : android.content.BroadcastReceiver() { override fun onReceive(c: android.content.Context, i: Intent) { refresh++ } }
+    override fun onStart() {
+        super.onStart()
+        val f = android.content.IntentFilter().apply { listOf(Intent.ACTION_MEDIA_MOUNTED, Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_REMOVED, Intent.ACTION_MEDIA_BAD_REMOVAL, Intent.ACTION_MEDIA_EJECT).forEach { addAction(it) }; addDataScheme("file") }
+        registerReceiver(drives, f)
+    }
+    override fun onStop() { super.onStop(); unregisterReceiver(drives) }
     override fun onResume() { super.onResume(); refresh++ } // new progress, USB drives, permissions
 
     private fun canRead(): Boolean {

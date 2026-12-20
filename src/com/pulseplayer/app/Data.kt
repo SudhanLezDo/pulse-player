@@ -22,6 +22,10 @@ class App : Application() {
         ZoomStore.sp = getSharedPreferences("zoom", MODE_PRIVATE)
         BarStore.sp = getSharedPreferences("bars", MODE_PRIVATE)
         Seen.sp = getSharedPreferences("seen", MODE_PRIVATE)
+        Facts.sp = getSharedPreferences("facts", MODE_PRIVATE)
+        Slow.sp = getSharedPreferences("slow", MODE_PRIVATE)
+        ShowStore.sp = getSharedPreferences("shows", MODE_PRIVATE)
+        ShowStore.leave()
         ZoomStore.renew()
         // On phones the subtitle stays where it is when the controls come: just above the seek bar is free in both cases
         if (!Prefs.sp.contains("subPosition") && !isTv(this)) Prefs.subPosition = 12
@@ -83,8 +87,15 @@ object Prefs {
     var seriesRows by Pref("seriesRows", 2)      // on the Watch page: 0 = one row to swipe, 1 to 3 rows, 9 = all
     var movieRows by Pref("movieRows", 2)
     var allOpen by Pref("allOpen", false)        // "All videos" on the Watch page is unfolded
+    var tvView by Pref("tvView", 1)              // pages on the TV: 0 list, 1 cards
+    var tvColumns by Pref("tvColumns", 4)
+    var tvOff by Pref("tvOff", "")               // player buttons that are hidden on the TV, see TvButton
+    var tvSeries by Pref("tvSeries", false)      // first page of the TV: true = all of them, false = one row
+    var tvMovies by Pref("tvMovies", false)
+    var tvVideos by Pref("tvVideos", false)
     var showLeft by Pref("showLeft", true)       // time left instead of the length
     var filmInfo by Pref("filmInfo", true)      // rating, year and story from the internet
+    var accent by Pref("accent", 0)              // see accents in Look.kt
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
 }
@@ -106,6 +117,39 @@ class Series(val title: String, val episodes: List<VideoItem>) {
     val next: VideoItem get() = episodes.filter { Resume.get(it.path) != null }.maxByOrNull { Resume.get(it.path)!!.time } ?: episodes.firstOrNull { !Seen.finished(it.path) } ?: episodes.first()
     val year: Int? get() = episodes.firstNotNullOfOrNull { it.name.year } ?: VideoName.parse(episodes.first().path.substringBeforeLast('/').substringAfterLast('/')).year
     val seasons get() = episodes.mapNotNull { it.name.season }.distinct().size
+}
+
+/** Length and height of videos the system has no list entry for (USB drives on many TVs). Read once per file. */
+object Facts {
+    lateinit var sp: SharedPreferences
+    private fun key(path: String, size: Long) = "$path|$size"
+    fun get(path: String, size: Long): Pair<Long, Int>? = sp.getString(key(path, size), null)?.split("|")?.let { p -> (p[0].toLongOrNull() ?: 0) to (p[1].toIntOrNull() ?: 0) }
+    /** Only while [may] is true: reading a drive must never disturb a video that plays from it. */
+    suspend fun fill(videos: List<VideoItem>, may: () -> Boolean) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        var fresh = 0
+        for (v in videos) {
+            if (v.height > 0 || !v.path.startsWith("/") || sp.contains(key(v.path, v.size))) continue
+            while (!may()) kotlinx.coroutines.delay(1000)
+            val r = android.media.MediaMetadataRetriever()
+            val (ms, h) = runCatching {
+                r.setDataSource(v.path)
+                fun n(k: Int) = r.extractMetadata(k)?.toLongOrNull() ?: 0
+                n(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION) to minOf(n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), n(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT))
+            }.getOrDefault(0L to 0L)
+            runCatching { r.release() }
+            if (!File(v.path).exists()) return@withContext // the drive is gone
+            sp.edit().putString(key(v.path, v.size), "$ms|$h").apply()
+            if (++fresh % 12 == 0) Resume.changed()
+        }
+        if (fresh % 12 != 0) Resume.changed()
+    }
+}
+
+/** Kinds of video that this device's own decoder could not play smoothly. They start with the other way of playing from then on. */
+object Slow {
+    lateinit var sp: SharedPreferences
+    fun has(kind: String) = kind.isNotEmpty() && sp.getBoolean(kind, false)
+    fun add(kind: String) { if (kind.isNotEmpty()) sp.edit().putBoolean(kind, true).apply() }
 }
 
 object Resume {
@@ -180,7 +224,7 @@ object ZoomStore {
 
     private fun folder(path: String) = "dir:" + path.substringBeforeLast('/')
 
-    fun get(path: String): Zoom = (sp.getString(path, null) ?: sp.getString(folder(path), null))?.let { raw ->
+    fun get(path: String): Zoom = (ShowStore.of(path)?.let { sp.getString(it, null) } ?: sp.getString(path, null) ?: sp.getString(folder(path), null))?.let { raw ->
         runCatching {
             val p = raw.split("|")
             Zoom(AspectMode.valueOf(p[0]), p[1].toFloat())
@@ -188,13 +232,14 @@ object ZoomStore {
     } ?: Zoom()
 
     private fun raw(z: Zoom) = "${z.mode.name}|${z.percent}"
-    fun save(path: String, z: Zoom) = sp.edit().putString(path, raw(z)).apply()
+    fun save(path: String, z: Zoom) { val show = ShowStore.of(path); if (show != null) sp.edit().remove(path).putString(show, raw(z)).apply() else sp.edit().putString(path, raw(z)).apply() }
 
     /** Whole series: forget the single-video values in this folder so they all follow the folder. */
     fun saveForFolder(path: String, z: Zoom) {
         val dir = path.substringBeforeLast('/')
         val e = sp.edit()
         sp.all.keys.filter { !it.startsWith("dir:") && it.substringBeforeLast('/') == dir }.forEach { e.remove(it) }
+        ShowStore.of(path)?.let { e.remove(it) }
         e.putString(folder(path), raw(z)).apply()
     }
 }
@@ -291,7 +336,23 @@ object Library {
         val extra = File("/storage").listFiles().orEmpty()
             .filter { it.isDirectory && it.canRead() && it.name !in setOf("emulated", "self") && found.none { v -> v.path == it.path } }
             .map { Volume("USB drive", it.path, true) }
-        return found + extra
+        return (found + extra).also { all -> names = all.associate { it.path to it.name } }
+    }
+    /** Drives by path, so that no page shows "425A-12BA" as a name. */
+    @Volatile var names: Map<String, String> = emptyMap(); private set
+
+    /** Videos on a drive, found by looking at every folder. */
+    private fun search(root: File): List<File> {
+        val out = ArrayList<File>()
+        fun look(d: File, deep: Int) {
+            for (f in d.listFiles().orEmpty()) {
+                if (out.size >= 5000) return
+                if (f.name.startsWith(".")) continue
+                if (f.isDirectory) { if (deep > 0 && f.name != "Android" && f.name != "LOST.DIR" && f.name != "System Volume Information") look(f, deep - 1) } else if (isVideo(f)) out += f
+            }
+        }
+        look(root, 7)
+        return out
     }
 
     fun sort(videos: List<VideoItem>): List<VideoItem> {
@@ -348,7 +409,16 @@ object Library {
             }
         }
         out
-    }.getOrDefault(emptyList())
+    }.getOrDefault(emptyList()).let { listed ->
+        // Many TVs never list what is on a USB drive
+        val known = listed.map { it.path }.toHashSet()
+        val more = volumes(ctx).filter { it.removable || listed.isEmpty() }.flatMap { v -> runCatching { search(File(v.path)) }.getOrDefault(emptyList()) }.filter { it.path !in known }.map { f ->
+            val size = f.length(); val facts = Facts.get(f.path, size)
+            val name = VideoName.parse(f.nameWithoutExtension, folderName(f.parent.orEmpty()))
+            VideoItem(f.path, name.text, facts?.first?.takeIf { it > 0 } ?: Resume.get(f.path)?.dur ?: 0, size, facts?.second ?: 0, f.lastModified() / 1000, name)
+        }
+        if (more.isEmpty()) listed else (listed + more).sortedByDescending { it.added }
+    }
 
     /** Subtitle files that belong to this video: same start of name, or the only video in the folder. */
     fun subtitlesFor(ctx: Context, path: String): List<File> {

@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -82,10 +83,21 @@ private fun TvError(p: PlayerActivity, text: String, modifier: Modifier) {
     }
 }
 
+/** Buttons of the TV player that can be hidden in the settings. */
+enum class TvButton(val label: String, val icon: Int) {
+    SUBTITLES("Subtitles", R.drawable.ic_subtitles), STYLE("Subtitle style", R.drawable.ic_format_size), SOUND("Sound", R.drawable.ic_audiotrack), ZOOM("Zoom", R.drawable.ic_zoom_in),
+    SIZE("Picture size", R.drawable.ic_aspect_ratio), QUEUE("Videos in this folder", R.drawable.ic_view_list), MORE("Speed, sleep timer and more", R.drawable.ic_more_vert),
+    PREVIOUS("Previous video", R.drawable.ic_skip_previous), NEXT("Next video", R.drawable.ic_skip_next), RESTART("Start over", R.drawable.ic_replay);
+
+    val shown get() = name !in Prefs.tvOff.split(",")
+    fun show(on: Boolean) { Prefs.tvOff = (Prefs.tvOff.split(",").filter { it.isNotEmpty() && it != name } + if (on) emptyList() else listOf(name)).joinToString(",") }
+}
+
 @Composable
 private fun TvControls(p: PlayerActivity) {
     val play = remember { FocusRequester() }
-    LaunchedEffect(Unit) { play.requestFocusSafely() }
+    val bar = remember { FocusRequester() }
+    LaunchedEffect(Unit) { bar.requestFocusSafely() }
     var label by remember { mutableStateOf("") }
     Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
         Column(Modifier.align(Alignment.BottomCenter).arrive().fillMaxWidth().padding(56.dp, 0.dp, 56.dp, 30.dp)) {
@@ -98,21 +110,25 @@ private fun TvControls(p: PlayerActivity) {
                 if (end != null) Text((about + "Ends at $end").joinToString("  ·  "), color = Color(0xB3FFFFFF), fontSize = 13.sp)
             }
             Spacer(Modifier.height(10.dp))
-            TvSeekBar(p)
+            TvSeekBar(p, Modifier.focusRequester(bar).focusProperties { down = play }) { label = "" }
             Spacer(Modifier.height(8.dp))
+            // Left: what you set. Right: what you do while watching. The bar above has the focus first, so left and right always seek.
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 val name: (String) -> Unit = { label = it }
+                @Composable fun button(b: TvButton, say: String = b.label, act: () -> Unit) { if (b.shown) TvIcon(b.icon, say, name, onClick = act) }
+                button(TvButton.SUBTITLES) { p.openPanel(Panel.SUBTITLES) }
+                button(TvButton.STYLE) { p.openPanel(Panel.SUB_STYLE) }
+                button(TvButton.SOUND) { p.openPanel(Panel.AUDIO) }
+                button(TvButton.ZOOM, "Zoom ${p.zoom.percent.roundToInt()}%") { p.show(Screen.ZOOM) }
+                button(TvButton.SIZE) { p.openPanel(Panel.SHAPE) }
+                if (p.list.size > 1) button(TvButton.QUEUE) { p.openPanel(Panel.QUEUE) }
+                button(TvButton.MORE) { p.openPanel(Panel.MORE) }
+                Text(label, Modifier.weight(1f).padding(horizontal = 12.dp), color = Color(0xCCFFFFFF), fontSize = 14.sp, textAlign = TextAlign.Center, maxLines = 1)
+                // Play comes first, and always stays
                 TvIcon(if (p.playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (p.playing) "Pause" else "Play", name, Modifier.focusRequester(play)) { p.togglePlay() }
-                if (p.hasPrevious) TvIcon(R.drawable.ic_skip_previous, "Previous video", name) { p.skip(-1) }
-                if (p.hasNext) TvIcon(R.drawable.ic_skip_next, "Next video", name) { p.skip(1) }
-                TvIcon(R.drawable.ic_replay, "Start over", name) { p.restart() }
-                Text(label, Modifier.weight(1f).padding(start = 10.dp), color = Color(0xCCFFFFFF), fontSize = 14.sp)
-                if (p.list.size > 1) TvIcon(R.drawable.ic_view_list, "Videos in this folder", name) { p.openPanel(Panel.QUEUE) }
-                TvIcon(R.drawable.ic_subtitles, "Subtitles", name) { p.openPanel(Panel.SUBTITLES) }
-                TvIcon(R.drawable.ic_audiotrack, "Sound", name) { p.openPanel(Panel.AUDIO) }
-                TvIcon(R.drawable.ic_zoom_in, "Zoom ${p.zoom.percent.roundToInt()}%", name) { p.show(Screen.ZOOM) }
-                TvIcon(R.drawable.ic_aspect_ratio, "Picture size", name) { p.openPanel(Panel.SHAPE) }
-                TvIcon(R.drawable.ic_more_vert, "Speed, sleep timer and more", name) { p.openPanel(Panel.MORE) }
+                if (p.hasPrevious) button(TvButton.PREVIOUS) { p.skip(-1) }
+                if (p.hasNext) button(TvButton.NEXT) { p.skip(1) }
+                button(TvButton.RESTART) { p.restart() }
             }
         }
     }
@@ -128,14 +144,17 @@ private fun TvIcon(icon: Int, name: String, focusedName: (String) -> Unit, modif
 }
 
 @Composable
-private fun TvSeekBar(p: PlayerActivity) {
+private fun TvSeekBar(p: PlayerActivity, modifier: Modifier, here: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val at = p.seekTarget ?: p.position
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(formatTime(at), color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(end = 12.dp))
         Box(
-            Modifier.weight(1f).onFocusChanged { focused = it.isFocused }
+            modifier.weight(1f).onFocusChanged { focused = it.isFocused; if (it.isFocused) here() }
                 .onKeyEvent { e ->
+                    val first = e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0
+                    if (e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter) { if (first) p.togglePlay(); return@onKeyEvent true }
+                    if (e.key == Key.DirectionUp) { if (first) p.show(Screen.HIDDEN); return@onKeyEvent true }
                     if (e.key != Key.DirectionLeft && e.key != Key.DirectionRight) return@onKeyEvent false
                     if (e.type == KeyEventType.KeyDown) {
                         val s = p.seekStep(e.nativeKeyEvent.repeatCount)
@@ -178,7 +197,7 @@ private fun TvPanel(p: PlayerActivity) {
         LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(rows.size) { i ->
                 val r = rows[i]
-                OptionRow(r.label, r.value, r.selected, if (i == start) Modifier.focusRequester(focus) else Modifier, r.step, r.onClick)
+                OptionRow(r.label, r.value, r.selected, if (i == start) Modifier.focusRequester(focus) else Modifier, r.step, onClick = r.onClick)
             }
         }
     }
