@@ -9,9 +9,6 @@ plugins {
 val ota = JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file("vercel-update/version.json")).asText.get()) as Map<*, *>
 val updateBase = providers.fileContents(layout.projectDirectory.file("vercel-update/address.txt")).asText.orElse("").get().trim()
 
-// ./gradlew assembleRelease -PcarTest: a separate test app that also shows its videos in Android Auto while parked
-val carTest = providers.gradleProperty("carTest").isPresent
-
 // Password: environment, else the macOS Keychain. Never stored in the project.
 val signingPassword: Provider<String> = providers.environmentVariable("PULSE_KS_PASS").orElse(
     providers.exec {
@@ -30,12 +27,7 @@ android {
         targetSdk = 35
         versionCode = (ota["versionCode"] as Number).toInt()
         versionName = ota["versionName"] as String
-        // The test app must not turn itself into the normal one
-        buildConfigField("String", "UPDATE_BASE", if (carTest) "\"\"" else "\"$updateBase\"")
-        buildConfigField("boolean", "CAR_TEST", "$carTest")
-        if (carTest) applicationIdSuffix = ".car"
-        manifestPlaceholders["appName"] = if (carTest) "Pulse Player Car" else "Pulse Player"
-        manifestPlaceholders["carCategory"] = if (carTest) "android.intent.category.CAR_LAUNCHER" else "android.intent.category.DEFAULT"
+        buildConfigField("String", "UPDATE_BASE", "\"$updateBase\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } // TCL is 64-bit, Vu is 32-bit
     }
     sourceSets {
@@ -77,7 +69,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
-    implementation("androidx.media3:media3-session:$media3")
     // Do not add another FFmpeg-based library: its libavcodec.so would clash with this one.
     implementation("dev.jdtech.mpv:libmpv:1.1.0")
     implementation("androidx.core:core:1.17.0")

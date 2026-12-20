@@ -12,8 +12,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - `FilmInfo.kt`: IMDb rating, year, story and episode names from Cinemeta (free, no key), cached a month, switch in the settings. IMDb's own API is paid.
 - Picture size: fill is the default on phones (whole picture when held upright); the phone player has a Picture size button and no zoom button (pinch).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
-- `SoundService.kt`: sound only (Media3 library service): background, screen off, Android Auto browse tree. Shares `Resume`. Decision 2026-12-20: never show video in a moving car, not even for a test; the car's screen gets video only while parked (Android Auto enforces it), then the sound goes on.
-- Car test app: `./build-apk.sh car` (id `com.pulseplayer.app.car`, adds CAR_LAUNCHER, no updates). The normal app must not ask for CAR_LAUNCHER.
+- Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.
 - `Buttons.kt`: places of the phone player's buttons (`Layout`) and the drag and drop editor in the settings. New player buttons go into `Control`.
 - Sliders and the seek bar move only when the handle is grabbed (`Modifier.grabHandle`); never react to a touch elsewhere on the track.
 - Questions in dialogs are one short line, without explanations.

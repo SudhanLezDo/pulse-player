@@ -242,7 +242,6 @@ private fun act(p: PlayerActivity, c: Control) = when (c) {
     Control.SIZE -> p.openPanel(Panel.SHAPE)
     Control.SPEED, Control.SLEEP -> p.openPanel(Panel.MORE)
     Control.RESTART -> { p.restart(); p.show(Screen.HIDDEN) }
-    Control.SOUND_ONLY -> p.soundOnly()
 }
 @Composable
 private fun ControlButton(p: PlayerActivity, c: Control, round: Boolean) {

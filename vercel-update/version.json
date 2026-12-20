@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "0.3.5",
+  "versionCode": 10,
+  "versionName": "0.3.6",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "b5a7c5ba3911b8be122eefdc1136702788eddc266bdec63ddc90090692e02d3d",
-  "notes": "New: Sound only, with the screen off and in Android Auto, where you can browse your series, films and folders. Play in background is a switch in the settings and is off at first."
+  "sha256": "8d772defd50882ddd72ecc00c9b0bf816a43c3eb02b7064350216c4acf269087",
+  "notes": "Background play, Sound only and Android Auto are removed. Leaving the player pauses the video."
 }

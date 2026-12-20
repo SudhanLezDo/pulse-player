@@ -10,7 +10,6 @@ A video player for Android phones, Android TV and Google TV, with zoom to an exa
 - Two interfaces: touch gestures on phones, arrows and OK on TVs.
 - Live picture and preview frames while seeking.
 - Resume, next video in the folder, speed, sound up to 200%.
-- Sound only, with the screen off, or in the background (a switch, off at first).
 - Subtitle size, font, colour, edge, background, position and timing. Online search on OpenSubtitles.com.
 - Uses the device's video chip first, and mpv for files the chip cannot play.
 
