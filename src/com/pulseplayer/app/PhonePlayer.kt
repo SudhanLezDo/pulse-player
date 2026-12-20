@@ -184,7 +184,7 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
         Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
         Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
             Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val detail = listOfNotNull(episodeText(name) ?: name.year?.toString(), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null).joinToString("  ·  ")
+            val detail = listOfNotNull(episodeText(name), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null).joinToString("  ·  ")
             if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
         }
         remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
@@ -242,6 +242,7 @@ private fun act(p: PlayerActivity, c: Control) = when (c) {
     Control.SIZE -> p.openPanel(Panel.SHAPE)
     Control.SPEED, Control.SLEEP -> p.openPanel(Panel.MORE)
     Control.RESTART -> { p.restart(); p.show(Screen.HIDDEN) }
+    Control.SOUND_ONLY -> p.soundOnly()
 }
 @Composable
 private fun ControlButton(p: PlayerActivity, c: Control, round: Boolean) {

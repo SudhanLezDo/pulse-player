@@ -93,7 +93,7 @@ private fun TvControls(p: PlayerActivity) {
             else {
                 val n = remember(p.title) { VideoName.parse(p.title) }
                 Text(n.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val about = listOfNotNull(episodeText(n) ?: n.year?.toString(), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null)
+                val about = listOfNotNull(episodeText(n), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null)
                 val end = if (p.duration > 0) android.text.format.DateFormat.getTimeFormat(p).format(System.currentTimeMillis() + ((p.duration - p.position) / p.speed).toLong()) else null
                 if (end != null) Text((about + "Ends at $end").joinToString("  ·  "), color = Color(0xB3FFFFFF), fontSize = 13.sp)
             }

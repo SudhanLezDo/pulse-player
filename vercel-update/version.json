@@ -1,7 +1,7 @@
 {
-  "versionCode": 8,
-  "versionName": "0.3.4",
+  "versionCode": 9,
+  "versionName": "0.3.5",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "d2f3858850f692cc03a44b0920acefb3b55af438cff2e11299c2ddca698dc64c",
-  "notes": "IMDb rating, year and story for your series, with episode names and grid views. Arrange the player buttons yourself. Hold a subtitle to move and resize it. Videos fill the screen, sliders move only by their handle, the glass no longer flickers, and empty folders are hidden."
+  "sha256": "b5a7c5ba3911b8be122eefdc1136702788eddc266bdec63ddc90090692e02d3d",
+  "notes": "New: Sound only, with the screen off and in Android Auto, where you can browse your series, films and folders. Play in background is a switch in the settings and is off at first."
 }

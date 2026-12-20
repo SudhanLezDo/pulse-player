@@ -60,6 +60,7 @@ object Prefs {
     // Playback
     var seekStep by Pref("seekStep", 10)
     var autoNext by Pref("autoNext", true)
+    var background by Pref("background", false)  // leaving the player keeps the sound on
     var askResume by Pref("askResume", false)
     var matchRefresh by Pref("matchRefresh", false)
     var engine by Pref("engine", 0)              // 0 automatic, 1 power saving (ExoPlayer only), 2 plays everything (mpv only)

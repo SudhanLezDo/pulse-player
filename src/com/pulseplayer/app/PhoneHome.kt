@@ -688,6 +688,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Playing") {
                 SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
+                SwitchLine("Play in background", Prefs.background) { Prefs.background = it }
                 SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
                 ChipsLine("Double tap skips") { listOf(5, 10, 15, 30).forEach { s -> Chip("$s s", Prefs.seekStep == s) { Prefs.seekStep = s } } }
                 ChipsLine("Video decoding") { decodingNames.forEachIndexed { i, n -> Chip(n, Prefs.engine == i) { Prefs.engine = i } } }

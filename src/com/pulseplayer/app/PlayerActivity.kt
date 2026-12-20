@@ -167,6 +167,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     private fun load(path: String) {
+        SoundService.running?.handOver()
         saveProgress()
         uri = path
         val local = path.startsWith("/")
@@ -354,6 +355,19 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun moveSubtitle(percent: Int) { val v = percent.coerceIn(0, 85); if (v != Prefs.subPosition) { Prefs.subPosition = v; subtitleStyleChanged() } }
     fun resizeSubtitle(percent: Int) { val v = percent.coerceIn(50, 300); if (v != Prefs.subSize) { if ((v > 100) != (Prefs.subSize > 100)) buzz(); Prefs.subSize = v; subtitleStyleChanged() } }
 
+    // ---- sound only
+    /** The player is on a car's screen, not on the phone's. */
+    private val inCar get() = @Suppress("DEPRECATION") (windowManager.defaultDisplay.displayId != android.view.Display.DEFAULT_DISPLAY)
+    private var soundWentOn = false
+    private var leftWindowAt = 0L
+    fun soundOnly() {
+        val at = engine?.position ?: resumeAt
+        saveProgress()
+        engine?.setPlaying(false)
+        SoundService.start(this, uri, at)
+        finish()
+    }
+
     // ---- extras
     private val sleepNow = Runnable { engine?.setPlaying(false); saveProgress(); finish() }
     /** [minutes] 0 = off, -1 = after this video. */
@@ -382,7 +396,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun play(path: String) { if (path != uri) load(path); show(Screen.HIDDEN) }
     fun liftSubtitles(share: Float) { engine?.liftSubtitles(share) }
 
-    val canShrink get() = !isTv && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    val canShrink get() = !isTv && !inCar && packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
     fun shrink() {
         screen = Screen.HIDDEN
         val w = videoW.coerceAtLeast(1f); val h = videoH.coerceAtLeast(1f)
@@ -392,6 +406,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onPictureInPictureModeChanged(inPip: Boolean, config: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, config)
         small = inPip
+        if (!inPip) leftWindowAt = android.os.SystemClock.uptimeMillis()
         if (inPip) screen = Screen.HIDDEN
     }
 
@@ -601,6 +616,12 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         super.onStart()
         inFront = true
         if (engine != null) { root.removeCallbacks(tick); root.post(tick) }
+        if (soundWentOn) { // the picture is allowed again: go on from where the sound is
+            soundWentOn = false
+            resumeOnReturn = SoundService.running?.playing == true // paused in the notification stays paused
+            SoundService.running?.handOver()
+            Resume.get(uri)?.let { engine?.seekTo(it.pos) }
+        }
         if (resumeOnReturn) engine?.setPlaying(true)
         resumeOnReturn = false
     }
@@ -609,6 +630,10 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         saveProgress()
         resumeOnReturn = engine?.playing == true
         engine?.setPlaying(false)
+        // A car takes the picture away when it starts to move; the sound may go on
+        // On a phone only when the user switched it on, and never after closing the small window
+        val closedWindow = android.os.SystemClock.uptimeMillis() - leftWindowAt < 1500 || small
+        if ((inCar || (Prefs.background && !isTv && !closedWindow)) && resumeOnReturn && !isFinishing) { soundWentOn = true; SoundService.start(this, uri, engine?.position ?: 0) }
         inFront = false
         hold(false)
         root.removeCallbacks(tick)

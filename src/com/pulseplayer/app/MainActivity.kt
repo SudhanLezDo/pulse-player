@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (intent.hasExtra("tv")) forceTv = intent.getBooleanExtra("tv", false)
+        if (BuildConfig.CAR_TEST && intent.getBooleanExtra("tree", false)) SoundService.logTree(this)
         val tv = isTv(this)
         setContent {
             val dark = wantsDark(tv)
