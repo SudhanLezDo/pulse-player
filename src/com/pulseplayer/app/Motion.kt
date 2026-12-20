@@ -106,14 +106,14 @@ class Morph(private val base: CornerBasedShape, private val t: Float) : Shape {
     }
 }
 
-/** Every touchable thing: it gives way under the finger and its corners change shape. */
+/** Every touchable thing: it gives way under the finger and its corners change shape. [trim] = false for cards with text below a picture: the round corner would cut into the text. */
 @Composable
-fun Modifier.press(shape: CornerBasedShape = RoundedCornerShape(0.dp), name: String? = null, depth: Float = 0.96f, morph: Float = 0f, onHold: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
+fun Modifier.press(shape: CornerBasedShape = RoundedCornerShape(0.dp), name: String? = null, depth: Float = 0.96f, morph: Float = 0f, trim: Boolean = true, onHold: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
     val size by animateFloatAsState(if (down) depth else 1f, Motion.quick(), label = "press")
     val t by animateFloatAsState(if (down) 1f else morph, Motion.quick(), label = "shape")
-    return graphicsLayer { scaleX = size; scaleY = size }.clip(Morph(shape, t)).combinedClickable(source, null, onClickLabel = name, onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
+    return graphicsLayer { scaleX = size; scaleY = size }.then(if (trim) Modifier.clip(Morph(shape, t)) else Modifier).combinedClickable(source, null, onClickLabel = name, onLongClickLabel = if (onHold != null) "More" else null, onLongClick = onHold, onClick = onClick)
 }
 
 /** Comes up into place once, one after another by [order]. It does not repeat when the list is scrolled back. */

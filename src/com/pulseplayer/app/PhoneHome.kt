@@ -295,7 +295,7 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
         val (spot, open) = rememberOpener(r.path)
         val name = remember(r.title) { VideoName.parse(r.title) }
         val away = kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
-        Column(Modifier.graphicsLayer { scaleY = 1f - away * 0.06f; alpha = 1f - away * 0.45f }.press(RoundedCornerShape(30.dp), onHold = { hold(byPath[r.path] ?: VideoItem(r.path, name.text, r.dur, File(r.path).length(), 0, name = name)) }, onClick = open)) {
+        Column(Modifier.graphicsLayer { scaleY = 1f - away * 0.06f; alpha = 1f - away * 0.45f }.press(RoundedCornerShape(30.dp), trim = false, onHold = { hold(byPath[r.path] ?: VideoItem(r.path, name.text, r.dur, File(r.path).length(), 0, name = name)) }, onClick = open)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).then(spot).clip(RoundedCornerShape(30.dp))) {
                 Thumb(r.path, Modifier.fillMaxSize())
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(14.dp).height(5.dp).clip(CircleShape).background(Color(0x99000000))) { Box(Modifier.fillMaxWidth(filled(r.pos.toFloat() / r.dur.coerceAtLeast(1))).fillMaxHeight().background(Glow)) }
@@ -317,7 +317,7 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
 @Composable private fun Shelf(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
 
 @Composable
-private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.width(132.dp).press(RoundedCornerShape(22.dp), onHold = onHold, onClick = onClick)) {
+private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.width(132.dp).press(RoundedCornerShape(22.dp), trim = false, onHold = onHold, onClick = onClick)) {
     Box(Modifier.fillMaxWidth().aspectRatio(0.72f).then(spot).clip(RoundedCornerShape(22.dp))) {
         Thumb(picture, Modifier.fillMaxSize())
         if (tag != null) Tag(tag, Modifier.padding(9.dp), strong = true)
@@ -358,7 +358,7 @@ private fun Tile(v: VideoItem, refresh: Int, modifier: Modifier, large: Boolean 
     val (spot, open) = rememberOpener(v.path)
     val corner = RoundedCornerShape(if (large) 28.dp else if (small) 14.dp else 20.dp)
     val hold = LocalHold.current
-    Column(modifier.press(corner, onHold = { hold(v) }, onClick = open)) {
+    Column(modifier.press(corner, trim = false, onHold = { hold(v) }, onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(if (large) 16f / 9 else 16f / 10).then(spot).clip(corner)) {
             Thumb(v.path, Modifier.fillMaxSize())
             if (v.isNew) { if (small) Box(Modifier.padding(7.dp).size(9.dp).clip(CircleShape).background(Glow)) else Tag("New", Modifier.padding(if (large) 12.dp else 8.dp), strong = true) }
@@ -525,7 +525,7 @@ private fun EpisodeTile(v: VideoItem, refresh: Int, current: Boolean, name: Stri
     val done = remember(refresh) { Seen.finished(v.path) }
     val corner = RoundedCornerShape(if (large) 28.dp else if (small) 14.dp else 20.dp)
     val hold = LocalHold.current
-    Column(modifier.press(corner, onHold = { hold(v) }, onClick = open)) {
+    Column(modifier.press(corner, trim = false, onHold = { hold(v) }, onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).then(spot).clip(corner)) {
             Thumb(v.path, Modifier.fillMaxSize())
             Tag("${v.name.episode}", Modifier.padding(if (large) 12.dp else if (small) 5.dp else 8.dp), strong = current)
@@ -716,7 +716,7 @@ private fun folderFacts(videos: List<VideoItem>) = listOf(if (videos.size == 1) 
 @Composable
 private fun FolderTile(dir: String, videos: List<VideoItem>, modifier: Modifier, large: Boolean, hold: () -> Unit, small: Boolean = false, open: () -> Unit) {
     val corner = RoundedCornerShape(if (large) 28.dp else if (small) 14.dp else 20.dp)
-    Column(modifier.press(corner, onHold = hold, onClick = open)) {
+    Column(modifier.press(corner, trim = false, onHold = hold, onClick = open)) {
         Box(Modifier.fillMaxWidth().aspectRatio(if (large) 16f / 9 else 16f / 11).clip(corner)) {
             if (large && videos.size > 2) Row(Modifier.fillMaxSize(), Arrangement.spacedBy(3.dp)) {
                 Thumb(videos[0].path, Modifier.weight(2f).fillMaxHeight())
