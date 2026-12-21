@@ -18,6 +18,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
@@ -204,7 +205,12 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
             Update.available?.let { u -> PillButton(Update.status.ifEmpty { "Update to ${u.name}" }, Modifier.padding(end = 10.dp)) { scope.launch { Update.install(ctx) } } }
             TvRound(R.drawable.ic_settings, "Settings") { go(Place.Options) }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
+        // The focused row always moves up to just below the spotlight: nothing of the row above it stays in view
+        val rows = rememberLazyListState()
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val room = (maxHeight - 236.dp).coerceAtLeast(40.dp) // so that the last row can come up too
+        CompositionLocalProvider(LocalRows provides rows) {
+        LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(bottom = room)) {
             if (d.recent.isNotEmpty()) shelf("Continue watching", 0, null) {
                 items(d.recent, key = { it.path }) { r ->
                     val v = plain(r, d)
@@ -227,15 +233,31 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                 items(d.volumes, key = { it.path }) { v -> TvDrive("d" + v.path, remote, target, v, { light(Spot(v.name, "")) }) { go(Place.Folder(File(v.path))) } }
             }
         }
+        }
+        }
     }
 }
 private fun seen(path: String) = Resume.get(path)?.let { it.pos.toFloat() / it.dur.coerceAtLeast(1) } ?: 0f
 private fun folderLine(videos: List<VideoItem>) = listOfNotNull(if (videos.size == 1) "1 video" else "${videos.size} videos", sizeText(videos.sumOf { it.size })).joinToString("  ·  ")
 
 /** A row of cards. With [all], the last card opens the page with every one of them. */
+private val LocalRows = compositionLocalOf<androidx.compose.foundation.lazy.LazyListState?> { null }
+
+/** When the focus enters this row, the row (by its [key] in the page) moves to the top of the page. */
+@Composable
+private fun Modifier.snapRow(key: String): Modifier {
+    val rows = LocalRows.current ?: return this
+    val scope = rememberCoroutineScope()
+    return onFocusChanged { f ->
+        if (!f.hasFocus) return@onFocusChanged
+        val i = rows.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.index ?: return@onFocusChanged
+        if (rows.firstVisibleItemIndex != i || rows.firstVisibleItemScrollOffset != 0) scope.launch { rows.animateScrollToItem(i) }
+    }
+}
+
 private fun LazyListScope.shelf(name: String, count: Int, all: (() -> Unit)?, content: LazyListScope.() -> Unit) = item(key = "shelf$name") {
     TvHead(name, count)
-    LazyRow(Modifier.arrive(1), contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(Modifier.arrive(1).snapRow("shelf$name"), contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         content()
         if (all != null) item(key = "all") { TvShowAll(all) }
     }
@@ -247,7 +269,9 @@ private fun <T : Any> LazyListScope.part(name: String, list: List<T>, key: (T) -
     item(key = "head$name") { TvHead(name, list.size) }
     val n = Prefs.tvColumns
     items(list.chunked(n), key = { "$n" + key(it.first()) }) { line ->
-        Row(Modifier.padding(horizontal = 44.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp)) {
+        // The first line brings its heading along; the lines after it scroll as usual
+        val first = line.first() == list.first()
+        Row((if (first) Modifier.snapRow("head$name") else Modifier).padding(horizontal = 44.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp)) {
             line.forEach { card(it, Modifier.weight(1f)) }
             repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
         }

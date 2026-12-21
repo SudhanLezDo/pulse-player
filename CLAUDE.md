@@ -35,6 +35,11 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Seek bar styles: `seekStyles` / `Prefs.seekStyle` in Look.kt (Wave, Straight, Slim, Bold), on phone and TV.
 - `Stats.kt`: watch time per day and per series/film, finished videos; shown by `StatsDialog` (phone ⋮ menu, TV settings). Local only.
 - An empty search lists nothing; only matches are shown.
+- Sound language: `Prefs.soundLanguage` (default "Tamil"), `ShowStore.preferredSound`; a choice saved for the film/series wins.
+- Downloaded subtitles are added to the running video (`Engine.addSubtitle`), never by reopening it. In a series the player then asks "Other episodes too?" (`Panel.SERIES_SUBS`) and `OnlineSubs.fetchSeries` saves the best match for each episode in the folder.
+- ExoEngine hands over to mpv for a "slow" kind of video only on Automatic; otherwise `onTracks` must still run (before 0.6.0 tracks never reached the menus on Power saving).
+- TV first page: the spotlight shows one card's text at a time (`key(spot)` + fade-in), never a cross-fade. TV series page: name and story stay fixed, only the episodes scroll; cards say "E3 · …" instead of a number badge.
+- A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.
 - `Buttons.kt`: places of the phone player's buttons (`Layout`) and the drag and drop editor in the settings. New player buttons go into `Control`.
