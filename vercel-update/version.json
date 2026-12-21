@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "0.5.0",
+  "versionCode": 19,
+  "versionName": "0.6.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "9fb68cd8a66df1a8a0dae920df02775157bb058a86e9fe888823a1a1e520f526",
-  "notes": "Sound balance for headphones on phones and tablets, shared with SoundPulse. A film strip while a video opens. Right quality label for wide films. Calmer series pages on the TV."
+  "sha256": "75ae239b57ce5e0f73b8957edb3c9ee00fcd296472ec1f2d280733f1664f6f10",
+  "notes": "Tamil sound picked first (Sound language setting). Subtitles for the whole series in one go. New subtitles no longer restart the video. Sound and subtitle timing with − and +. Subtitles 20–400 %. Volume keys use the player volume. Faster swipe seeking. Four seek bar styles. Statistics in the ⋮ menu. Booster shared with SoundPulse. Calmer TV pages."
 }

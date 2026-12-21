@@ -25,6 +25,7 @@ class App : Application() {
         Facts.sp = getSharedPreferences("facts", MODE_PRIVATE)
         Slow.sp = getSharedPreferences("slow", MODE_PRIVATE)
         ShowStore.sp = getSharedPreferences("shows", MODE_PRIVATE)
+        Stats.sp = getSharedPreferences("stats", MODE_PRIVATE)
         ShowStore.leave()
         ZoomStore.renew()
         // On phones the subtitle stays where it is when the controls come: just above the seek bar is free in both cases
@@ -98,6 +99,8 @@ object Prefs {
     var accent by Pref("accent", 0)              // see accents in Look.kt
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
+    var seekStyle by Pref("seekStyle", 0)        // see seekStyles in Look.kt
+    var soundLanguage by Pref("soundLanguage", "Tamil") // sound track chosen first when a video has it; "" = the video's own choice
 }
 
 data class ResumeEntry(val path: String, val pos: Long, val dur: Long, val time: Long, val title: String)

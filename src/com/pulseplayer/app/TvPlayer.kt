@@ -53,7 +53,7 @@ fun TvPlayer(p: PlayerActivity) {
             ) { TvPanel(p) }
             if (p.seekTarget != null && p.screen == Screen.HIDDEN) Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(56.dp, 40.dp, 56.dp, 36.dp)
-            ) { SeekPreview(p, 170.dp); Track(p.seekTarget!!.toFloat() / p.duration.coerceAtLeast(1), true) }
+            ) { SeekPreview(p, 170.dp); Track(p.seekTarget!!.toFloat() / p.duration.coerceAtLeast(1), true, style = Prefs.seekStyle) }
             p.message?.let { Box(Modifier.align(Alignment.TopCenter).padding(top = 32.dp).pop()) { Notice(it) } }
             p.error?.let { TvError(p, it, Modifier.align(Alignment.Center)) }
         }
@@ -162,7 +162,7 @@ private fun TvSeekBar(p: PlayerActivity, modifier: Modifier, here: () -> Unit) {
                     }
                     true
                 }.focusable()
-        ) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, focused || p.scrubbing) }
+        ) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, focused || p.scrubbing, wave = p.playing && !p.buffering, style = Prefs.seekStyle) }
         Text(if (p.duration <= 0) (if (p.buffering) "" else "Live") else "-" + formatTime(p.duration - at), color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(start = 12.dp))
     }
 }
@@ -204,6 +204,9 @@ private fun TvPanel(p: PlayerActivity) {
 }
 
 private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
+    Panel.SERIES_SUBS -> listOf(
+        Line(if (p.seriesOffer.size == 1) "Yes, for 1 more episode" else "Yes, for ${p.seriesOffer.size} more episodes") { p.answerSeries(true) }, Line("No") { p.answerSeries(false) }
+    )
     Panel.RESUME -> listOf(
         Line("Resume from ${formatTime(p.resumeAt)}") { p.answerResume(true) }, Line("Start from the beginning") { p.answerResume(false) }
     )
@@ -232,7 +235,7 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
     Panel.SUB_STYLE -> subtitleStyleLines { p.subtitleStyleChanged() }
     Panel.AUDIO -> p.tracks.filter { it.type == TrackType.AUDIO }.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.AUDIO, t.id) } } + listOfNotNull(
         Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 10) }) { p.changeBoost(100) },
-        if (p.audioDelaySupported) Line("Timing", delayText(p.audioDelay), step = { p.changeAudioDelay(p.audioDelay + it * 50) }) { p.changeAudioDelay(0) } else null
+        if (p.audioDelaySupported) Line("Sound timing", delayText(p.audioDelay), step = { p.changeAudioDelay(p.audioDelay + it * 50) }) { p.changeAudioDelay(0) } else null
     )
     Panel.SHAPE -> AspectMode.choices.map { m -> Line(m.label, selected = p.shape == m) { p.changeZoom(Zoom(m)) } } + listOfNotNull(
         Line("Zoom", "${p.zoom.percent.roundToInt()}%", step = { p.changeZoom(p.zoom.copy(percent = p.zoom.percent + it)) }) { p.show(Screen.ZOOM) },
@@ -243,7 +246,7 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
 private fun subtitleStyleLines(changed: () -> Unit): List<Line> {
     fun row(label: String, value: String, change: (Int) -> Unit) = Line(label, value, step = { change(it); changed() }) { change(1); changed() }
     return listOf(
-        row("Size", "${Prefs.subSize}%") { Prefs.subSize = (Prefs.subSize + it * 5).coerceIn(40, 300) },
+        row("Size", "${Prefs.subSize}%") { Prefs.subSize = (Prefs.subSize + it * 5).coerceIn(PlayerActivity.SUB_SMALLEST, PlayerActivity.SUB_LARGEST) },
         row("Height from bottom", "${Prefs.subPosition}%") { Prefs.subPosition = (Prefs.subPosition + it).coerceIn(0, 90) },
         row("Font", Prefs.subFont) { Prefs.subFont = cycle(Fonts.names(), Prefs.subFont, it) },
         row("Bold", if (Prefs.subBold) "On" else "Off") { Prefs.subBold = !Prefs.subBold },

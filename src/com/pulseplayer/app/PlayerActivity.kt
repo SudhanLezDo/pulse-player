@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
 enum class Gauge { VOLUME, BRIGHTNESS }
-enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details"), BALANCE("Sound balance");
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details"), BALANCE("Sound balance"), SERIES_SUBS("Other episodes too?");
 
     /** Order of the subtitle tabs, so they slide the right way. */
     val deep get() = when (this) { SUB_SEARCH -> 2; SUB_STYLE -> 1; else -> 0 }
@@ -90,9 +90,14 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     private val tick = object : Runnable {
         private var n = 0
+        private var last = 0L
         override fun run() {
             engine?.let { position = it.position; duration = it.duration }
-            if (++n % 20 == 0) saveProgress()
+            // Watching time for the statistics: only while the picture really moves
+            val now = android.os.SystemClock.uptimeMillis()
+            if (last > 0 && engine?.playing == true && !buffering && !scrubbing && inFront) Stats.add(uri, (now - last).coerceAtMost(1000))
+            last = now
+            if (++n % 20 == 0) { saveProgress(); Stats.save() }
             root.postDelayed(this, 250)
         }
     }
@@ -164,6 +169,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         val data = i.data ?: return finish()
         // The same file can be named in several ways; progress belongs to one of them
         val path = if (data.scheme == "file") data.path!!.replaceFirst(Regex("^/(sdcard|mnt/sdcard)/"), "/storage/emulated/0/") else data.toString()
+        // A folder is no video: it must never land in Continue watching, where Delete would take the whole folder
+        if (path.startsWith("/") && File(path).isDirectory) return finish()
         load(path)
     }
 
@@ -181,7 +188,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         zoom = ZoomStore.get(path)
         newSubtitle = null; editing = false
         OnlineSubs.reset(path, title)
-        subDelay = 0; audioDelay = 0; error = null; startedOnMpv = false
+        subDelay = ShowStore.delay(path, "sub"); audioDelay = ShowStore.delay(path, "audio"); error = null; startedOnMpv = false
         videoW = 0f; videoH = 0f; picture = null
         bars = Bars(); cancelScrub(); previews.open(path, look = !isTv) { bars = it; place() } // a TV has one video chip, and it is needed for the start
         resumeAt = Resume.get(path)?.pos ?: 0
@@ -223,6 +230,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (speed != 1f) e.setSpeed(speed)
         if (boost != 100) e.setBoost(boost)
         if (subDelay != 0L) e.setSubtitleDelay(subDelay)
+        if (audioDelay != 0L) e.setAudioDelay(audioDelay)
         root.removeCallbacks(tick)
         root.postDelayed(tick, 250)
         keepScreenOn()
@@ -251,7 +259,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         // Once per video: what was chosen for it, or for another episode of the same series
         if (!choseTracks) {
             choseTracks = true
-            ShowStore.wanted(uri, TrackType.AUDIO, tracks)?.let { if (!it.selected) e.select(TrackType.AUDIO, it.id) }
+            (ShowStore.wanted(uri, TrackType.AUDIO, tracks) ?: ShowStore.preferredSound(tracks))?.let { if (!it.selected) e.select(TrackType.AUDIO, it.id) }
             if (newSubtitle == null) ShowStore.wanted(uri, TrackType.SUBTITLE, tracks)?.let { if (!it.selected) e.select(TrackType.SUBTITLE, it.id) }
         }
         val wanted = newSubtitle ?: return
@@ -269,6 +277,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     override fun onEnded() {
         Resume.save(uri, title, duration, duration)
+        Stats.finished(uri)
         if (sleep < 0) { finish(); return }
         if (Prefs.autoNext && hasNext) root.post { skip(1) } else finish()
     }
@@ -375,8 +384,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         return subtitleArea().apply { inset(-room, -room) }.contains(x, y)
     }
     fun editSubtitle(on: Boolean) { if (editing == on) return; editing = on; engine?.keepSubtitle(on); if (on) { screen = Screen.HIDDEN; buzz() } }
-    fun moveSubtitle(percent: Int) { val v = percent.coerceIn(0, 85); if (v != Prefs.subPosition) { Prefs.subPosition = v; subtitleStyleChanged() } }
-    fun resizeSubtitle(percent: Int) { val v = percent.coerceIn(50, 300); if (v != Prefs.subSize) { if ((v > 100) != (Prefs.subSize > 100)) buzz(); Prefs.subSize = v; subtitleStyleChanged() } }
+    fun moveSubtitle(percent: Int) { val v = percent.coerceIn(0, 90); if (v != Prefs.subPosition) { Prefs.subPosition = v; subtitleStyleChanged() } }
+    fun resizeSubtitle(percent: Int) { val v = percent.coerceIn(SUB_SMALLEST, SUB_LARGEST); if (v != Prefs.subSize) { if ((v > 100) != (Prefs.subSize > 100)) buzz(); Prefs.subSize = v; subtitleStyleChanged() } }
 
     // ---- extras
     private val sleepNow = Runnable { engine?.setPlaying(false); saveProgress(); finish() }
@@ -458,19 +467,46 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     /** Left / right for headphones. Never on a TV. */
     val balance: Balance? by lazy { if (!isTv && Balance.possible) Balance(this) else null }
-    /** SoundPulse already makes it louder: both together would be far too loud. */
-    val loudest get() = if (balance?.state?.boosting == true) 100 else 200
+    /**
+     * SoundPulse is on for these headphones and can be steered from here: then everything above 100 % is SoundPulse's own booster,
+     * the same value in both apps, and this player adds nothing of its own. 200 % is +6 dB in both ways.
+     */
+    private val shared get() = balance?.state?.let { it.linked && it.canBoost } == true
+    private val theirs get() = balance?.state?.let { Math.round(100 * Math.pow(10.0, it.boostDb / 20.0)).toInt() } ?: 100
+    /** An older SoundPulse that already makes it louder: both together would be far too loud. */
+    val loudest get() = when { shared -> maxOf(200, theirs); balance?.state?.boosting == true -> 100; else -> 200 }
     val volume: Int
-        get() = if (boost > 100) boost else audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        get() = when {
+            shared && theirs > 100 -> theirs
+            boost > 100 -> boost
+            else -> audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        }
     fun changeVolume(v: Int) {
         val level = v.coerceIn(0, loudest)
         if ((level > 100) != (volume > 100)) buzz()
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val step = Math.round(minOf(level, 100) * max / 100f)
         if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != step) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
-        val b = maxOf(level, 100)
-        if (b != boost) changeBoost(b)
+        if (shared) {
+            if (boost != 100) changeBoost(100)
+            balance?.boost(if (level > 100) (20 * Math.log10(level / 100.0)).toFloat() else 0f)
+        } else {
+            val b = maxOf(level, 100)
+            if (b != boost) changeBoost(b)
+        }
         showGauge(Gauge.VOLUME, level)
+    }
+    /** Phones: the volume keys move this player's own scale. Held, they stop at 100 %; a new press goes on to the boost. */
+    private fun volumeKey(up: Boolean, repeat: Int) {
+        val now = volume
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val next = when {
+            up && now >= 100 -> if (now == 100 && repeat > 0) 100 else now + 10
+            up -> (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + 1) * 100 / max
+            now > 100 -> maxOf(100, now - 10)
+            else -> (audio.getStreamVolume(AudioManager.STREAM_MUSIC) - 1).coerceAtLeast(0) * 100 / max
+        }
+        changeVolume(next)
     }
     val brightness: Int get() = window.attributes.screenBrightness.let { if (it < 0) 50 else (it * 100).toInt() }
     fun changeBrightness(v: Int) {
@@ -487,10 +523,34 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     private val hideLock = Runnable { lockShown = false }
     fun showLock() { lockShown = true; root.removeCallbacks(hideLock); root.postDelayed(hideLock, 3000) }
     fun lock(on: Boolean) { locked = on; if (on) showLock() else lockShown = false; show(if (on) Screen.HIDDEN else Screen.CONTROLS) }
-    fun changeSubDelay(v: Long) { subDelay = v; engine?.setSubtitleDelay(v) }
-    fun changeAudioDelay(v: Long) { audioDelay = v; engine?.setAudioDelay(v) }
+    fun changeSubDelay(v: Long) { subDelay = v.coerceIn(-SUB_DELAY, SUB_DELAY); ShowStore.delayChanged(uri, "sub", subDelay); engine?.setSubtitleDelay(subDelay) }
+    fun changeAudioDelay(v: Long) { audioDelay = v.coerceIn(-AUDIO_DELAY, AUDIO_DELAY); ShowStore.delayChanged(uri, "audio", audioDelay); engine?.setAudioDelay(audioDelay) }
     fun select(type: TrackType, id: String?) { ShowStore.chose(uri, type, tracks.firstOrNull { it.type == type && it.id == id }); engine?.select(type, id) }
     fun subtitleStyleChanged() { ShowStore.lookChanged(); engine?.applySubtitleStyle() }
+
+    // ---- subtitles for a whole series
+    /** Episodes of this series in this folder that have no subtitle yet, offered once a subtitle was chosen for one of them. */
+    var seriesOffer by mutableStateOf<List<String>>(emptyList()); private set
+    private var seriesSub: Pair<TitleMatch, String>? = null
+    private fun offerSeries(video: String, sub: OnlineSub) {
+        val m = OnlineSubs.match?.takeIf { it.series } ?: return
+        val show = ShowStore.of(video) ?: return
+        val others = list.filter { it != video && ShowStore.of(it) == show && Library.subtitlesFor(this, it).isEmpty() }
+        if (others.isEmpty()) return
+        seriesOffer = others; seriesSub = m to sub.language
+        root.postDelayed({ openPanel(Panel.SERIES_SUBS) }, 2600) // after the toast about this one
+    }
+    fun answerSeries(yes: Boolean) {
+        val paths = seriesOffer; val (m, language) = seriesSub ?: return
+        seriesOffer = emptyList(); seriesSub = null
+        show(Screen.HIDDEN)
+        if (!yes) return
+        val app = applicationContext
+        lifecycleScope.launch {
+            val n = OnlineSubs.fetchSeries(app, m, language, paths) { done -> toast("Subtitles for other episodes: $done of ${paths.size}") }
+            toast(if (n == 0) "No subtitles found for the other episodes" else "Subtitles ready for $n more episode${if (n == 1) "" else "s"}")
+        }
+    }
 
     // ---- online subtitles
     fun findSubtitles() {
@@ -505,10 +565,13 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             val (file, beside) = OnlineSubs.download(this@PlayerActivity, sub, video) ?: return@launch
             if (video != uri) return@launch // another video has started meanwhile
             newSubtitle = file
-            subDelay = 0
-            open(startedOnMpv, position)
+            subDelay = 0; ShowStore.delayChanged(video, "sub", 0); engine?.setSubtitleDelay(0)
+            // The video goes on where it is; only the new subtitle is added and switched on
+            choseTracks = false // the chosen sound track is set again if the player forgot it
+            engine?.addSubtitle(file) ?: open(startedOnMpv, position)
             show(Screen.HIDDEN)
             toast(if (beside) "Subtitle saved next to the video" else "This folder can't be written to, so the subtitle is saved in the app")
+            offerSeries(video, sub)
         }
     }
     /** The system dialog brings up the TV's own keyboard. */
@@ -596,6 +659,10 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     // ---- remote control
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val code = e.keyCode
+        if (!isTv && (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (e.action == KeyEvent.ACTION_DOWN) volumeKey(code == KeyEvent.KEYCODE_VOLUME_UP, e.repeatCount)
+            return true
+        }
         if (e.action == KeyEvent.ACTION_UP) {
             if (!ownedKeys.remove(code)) return super.dispatchKeyEvent(e)
             if (isOk(code) && screen == Screen.HIDDEN && !okLongPress) { togglePlay(); show(Screen.CONTROLS) }
@@ -677,7 +744,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     override fun onStop() {
         super.onStop()
-        saveProgress()
+        saveProgress(); Stats.save()
         resumeOnReturn = engine?.playing == true
         engine?.setPlaying(false)
         inFront = false
@@ -696,6 +763,10 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     companion object {
+        const val SUB_DELAY = 30_000L
+        const val SUB_SMALLEST = 20
+        const val SUB_LARGEST = 400
+        const val AUDIO_DELAY = 5_000L
         /** [from] = where the tapped picture is on the screen: the player grows out of it. */
         fun open(ctx: Context, path: String, view: View? = null, from: android.graphics.Rect? = null) {
             val i = Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))

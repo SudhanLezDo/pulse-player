@@ -27,8 +27,9 @@ import kotlin.math.roundToInt
 @RequiresApi(28)
 class Balance(private val ctx: Context) {
     /** [db] -10 (left) to 10 (right). [linked] = SoundPulse does the work. [boosting] = SoundPulse also makes it louder.
-     *  [offer] = SoundPulse is new here and at the centre, but this player has a value for the headphones: take it over? */
-    data class State(val headphone: Boolean = false, val name: String = "", val db: Float = 0f, val linked: Boolean = false, val boosting: Boolean = false, val offer: Float = 0f)
+     *  [offer] = SoundPulse is new here and at the centre, but this player has a value for the headphones: take it over?
+     *  [boostDb] = SoundPulse's booster, 0 to 20; [canBoost] = this SoundPulse lets the player move it (1.2.43 and later). */
+    data class State(val headphone: Boolean = false, val name: String = "", val db: Float = 0f, val linked: Boolean = false, val boosting: Boolean = false, val offer: Float = 0f, val boostDb: Float = 0f, val canBoost: Boolean = false)
     var state by mutableStateOf(State()); private set
 
     private val link = Uri.parse("content://com.soundpulse.app.link/state")
@@ -69,12 +70,13 @@ class Balance(private val ctx: Context) {
         val offer = if (linked && out != null && !sp.getBoolean("met " + out.first, false) && abs(own) >= 0.05f && abs(theirs) < 0.05f) own else 0f
         // From the first meeting on both keep the same value, so it stays when SoundPulse is switched off
         if (linked && out != null && offer == 0f) sp.edit().putBoolean("met " + out.first, true).putFloat(out.first, theirs).apply()
-        val next = State(out != null, if (linked) b!!.getString("deviceName").orEmpty() else out?.second.orEmpty(), if (linked) theirs else own, linked, linked && b!!.getFloat("boostDb") > 0.05f, offer)
+        val boostDb = if (linked) b!!.getFloat("boostDb") else 0f
+        val next = State(out != null, if (linked) b!!.getString("deviceName").orEmpty() else out?.second.orEmpty(), if (linked) theirs else own, linked, boostDb > 0.05f, offer, boostDb, linked && b!!.getBoolean("canBoost"))
         main.post {
             key = out?.first.orEmpty()
             if (b != null && !watching) { watching = true; runCatching { ctx.contentResolver.registerContentObserver(link, false, watch) } }
             // While the finger moves the slider, an older answer must not pull it back
-            state = if (android.os.SystemClock.uptimeMillis() - movedAt < 600) next.copy(db = state.db) else next
+            state = if (android.os.SystemClock.uptimeMillis() - movedAt < 600) next.copy(db = state.db, boostDb = state.boostDb, boosting = state.boosting) else next
             apply()
         }
     }
@@ -89,6 +91,17 @@ class Balance(private val ctx: Context) {
             worker.removeCallbacksAndMessages(this); worker.postAtTime({ ask("set", Bundle().apply { putFloat("balanceDb", db) }) }, this, android.os.SystemClock.uptimeMillis()) }
         else { if (key.isNotEmpty()) sp.edit().putFloat(key, db).apply(); apply() }
     }
+
+    /** SoundPulse's booster for these headphones, in dB. Only while [State.canBoost]. */
+    fun boost(db: Float) {
+        val v = ((db * 10).roundToInt() / 10f).coerceIn(0f, 20f)
+        if (!state.canBoost || v == state.boostDb) return
+        movedAt = android.os.SystemClock.uptimeMillis()
+        state = state.copy(boostDb = v, boosting = v > 0.05f)
+        worker.removeCallbacksAndMessages(boostToken)
+        worker.postAtTime({ ask("set", Bundle().apply { putFloat("boostDb", v) }) }, boostToken, android.os.SystemClock.uptimeMillis() + 60)
+    }
+    private val boostToken = Any()
 
     fun answer(use: Boolean) {
         val v = state.offer

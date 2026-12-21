@@ -175,9 +175,14 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
         Row(Modifier.fillMaxWidth().padding(48.dp, 26.dp, 48.dp, 0.dp).height(184.dp)) {
             Column(Modifier.weight(1f)) {
                 Brand(24.dp, 15.sp, Modifier.padding(bottom = 8.dp))
-                val turn = fadeIn(Motion.fade()); val leave = fadeOut(Motion.quickFade())
-                // No size animation: it cut off the story when that arrived later
-                AnimatedContent(spot, Modifier.fillMaxSize(), { (turn togetherWith leave) using null }, label = "spot") { spot ->
+                // Only one card's text at a time: the old one goes at once and the new one fades in.
+                // A cross-fade left the old text under the new one when the focus moved on quickly.
+                val now = spot
+                key(now) {
+                    @Suppress("NAME_SHADOWING") val spot = now
+                    val shown = remember { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(Unit) { shown.animateTo(1f, androidx.compose.animation.core.tween(220)) }
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }) {
                     // Asked only when the focus rests here, not for every card on the way
                     var rests by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) { kotlinx.coroutines.delay(400); rests = true }
@@ -192,6 +197,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                             }
                             if (f.about.isNotEmpty()) Text(f.about, Modifier.padding(top = 3.dp), color = Paper.copy(alpha = 0.82f), fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         } } }
+                    }
                     }
                 }
             }
@@ -360,9 +366,9 @@ private fun TvSort(close: () -> Unit) = Sheet("Sort and view", close) { leave ->
 
 /** Cards or a list, with headings in between. */
 @Composable
-private fun TvGrid(content: androidx.compose.foundation.lazy.grid.LazyGridScope.(Int) -> Unit) {
+private fun TvGrid(top: androidx.compose.ui.unit.Dp = 0.dp, content: androidx.compose.foundation.lazy.grid.LazyGridScope.(Int) -> Unit) {
     val n = if (Prefs.tvView == 0) 1 else Prefs.tvColumns
-    LazyVerticalGrid(GridCells.Fixed(n), Modifier.fillMaxSize(), contentPadding = PaddingValues(44.dp, 0.dp, 44.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(if (n == 1) 4.dp else 8.dp)) { content(n) }
+    LazyVerticalGrid(GridCells.Fixed(n), Modifier.fillMaxSize(), contentPadding = PaddingValues(44.dp, top, 44.dp, 40.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(if (n == 1) 4.dp else 8.dp)) { content(n) }
 }
 private fun androidx.compose.foundation.lazy.grid.LazyGridScope.wide(key: String, content: @Composable () -> Unit) = item(key = key, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { content() }
 @Composable private fun TvHeading(text: String) = Text(text, Modifier.padding(5.dp, 12.dp, 5.dp, 2.dp), color = Paper, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -412,14 +418,23 @@ private fun TvShow(show: Series?, refresh: Int, remote: Remote, gone: () -> Unit
     val film = rememberFilm(show.title, remember(show) { show.year }, true)
     val target = remember(show.title) { "v" + next.path } // always the episode that comes next
     LaunchedEffect(Unit) { remote.focus.requestFocusSafely() }
-    TvGrid { n ->
-        wide("title") { TvTitle(show.title, listOfNotNull(if (show.seasons > 1) "${show.seasons} seasons" else null, show.count, longTime(show.episodes.sumOf { it.duration }).takeIf { show.episodes.all { e -> e.duration > 0 } }, sizeText(show.episodes.sumOf { it.size })).joinToString("  ·  "), false) }
-        if (film != null) wide("film") { FilmFacts(film, Modifier.padding(5.dp, 0.dp, 5.dp, 6.dp).widthIn(max = 760.dp)) }
-        show.episodes.groupBy { it.name.season }.forEach { (season, list) ->
-            if (show.seasons > 1) wide("season$season") { TvHeading("Season ${season ?: 1}") }
-            items(list, key = { it.path }) { v ->
-                val name = film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")
-                TvVideo(v, if (n == 1) listOfNotNull("${v.name.episode}", name ?: "Episode").joinToString(if (name != null) ". " else " ") else name ?: "Episode ${v.name.episode}", facts(v), remote, target, n == 1, "${v.name.episode}", remember(refresh) { Seen.finished(v.path) }, remember(refresh) { seen(v.path) })
+    // The name and the story stay in place; only the episodes below them move
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(horizontal = 44.dp)) {
+            TvTitle(show.title, listOfNotNull(if (show.seasons > 1) "${show.seasons} seasons" else null, show.count, longTime(show.episodes.sumOf { it.duration }).takeIf { show.episodes.all { e -> e.duration > 0 } }, sizeText(show.episodes.sumOf { it.size })).joinToString("  ·  "), false)
+            if (film != null) FilmFacts(film, Modifier.padding(5.dp, 0.dp, 5.dp, 4.dp).widthIn(max = 760.dp))
+        }
+        Box(Modifier.weight(1f)) {
+            TvGrid(top = 12.dp) { n ->
+                show.episodes.groupBy { it.name.season }.forEach { (season, list) ->
+                    if (show.seasons > 1) wide("season$season") { TvHeading("Season ${season ?: 1}") }
+                    items(list, key = { it.path }) { v ->
+                        val name = film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")
+                        // "E3" says which episode it is; a bare number in a corner did not
+                        val detail = (if (name != null) "E${v.name.episode}  ·  " else "") + facts(v)
+                        TvVideo(v, name ?: "Episode ${v.name.episode}", detail, remote, target, n == 1, null, remember(refresh) { Seen.finished(v.path) }, remember(refresh) { seen(v.path) })
+                    }
+                }
             }
         }
     }
@@ -541,7 +556,9 @@ private fun TvOptions(go: (Place) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf(false) }
     if (link) LinkDialog { link = false }
+    if (stats) StatsDialog { stats = false }
     fun onOff(v: Boolean) = if (v) "On" else "Off"
     // Only for TVs that can change their rate at all
     val rates = remember { @Suppress("DEPRECATION") (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.let { s -> val m = s.mode; s.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.map { Math.round(it.refreshRate) }.distinct().size } }
@@ -557,12 +574,17 @@ private fun TvOptions(go: (Place) -> Unit) {
         OptionRow("All videos on the first page", rows(Prefs.tvVideos), false, step = { Prefs.tvVideos = !Prefs.tvVideos }) { Prefs.tvVideos = !Prefs.tvVideos }
         OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { Prefs.tvColumns = if (Prefs.tvColumns >= 6) 3 else Prefs.tvColumns + 1 }
         OptionRow("Player buttons", TvButton.entries.count { !it.shown }.let { if (it == 0) "All shown" else "$it hidden" }, false) { go(Place.Buttons) }
+        val tongues = listOf("") + ShowStore.soundLanguages.keys
+        fun tongue(by: Int) { Prefs.soundLanguage = tongues[(tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0) + by + tongues.size) % tongues.size] }
+        OptionRow("Sound language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, step = { tongue(it) }) { tongue(1) }
+        OptionRow("Seek bar", seekStyles[Prefs.seekStyle], false, step = { Prefs.seekStyle = (Prefs.seekStyle + it + seekStyles.size) % seekStyles.size }) { Prefs.seekStyle = (Prefs.seekStyle + 1) % seekStyles.size }
         OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { Prefs.seekStep = 10 }
         OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
         if (rates > 1) OptionRow("Match the screen to the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
         OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
         OptionRow("Open a video link", null, false) { link = true }
+        OptionRow("Statistics", watchTime(remember { Stats.summary().total }), false) { stats = true }
         OptionRow("Ratings and stories from IMDb", onOff(Prefs.filmInfo), false) { Prefs.filmInfo = !Prefs.filmInfo }
         OptionRow("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}", false) { go(Place.Hidden) }
         OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }, false) {

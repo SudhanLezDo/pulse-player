@@ -32,6 +32,23 @@ object ShowStore {
         return all.firstOrNull { simple(it.label, path) == label } ?: all.firstOrNull { lang.isNotEmpty() && it.lang == lang } ?: if (type == TrackType.SUBTITLE) all.firstOrNull() else null
     }
 
+    /** Subtitle and sound timing: [kind] "sub" or "audio". Films remember them for themselves. */
+    fun delay(path: String, kind: String): Long = sp.getLong(owner(path) + "|delay " + kind, 0L)
+    fun delayChanged(path: String, kind: String, ms: Long) { sp.edit().putLong(owner(path) + "|delay " + kind, ms).apply() }
+
+    /** Languages for [Prefs.soundLanguage], with the codes that video files use for them. */
+    val soundLanguages = linkedMapOf(
+        "Tamil" to setOf("ta", "tam"), "English" to setOf("en", "eng"), "Hindi" to setOf("hi", "hin"), "Telugu" to setOf("te", "tel"),
+        "Malayalam" to setOf("ml", "mal"), "Kannada" to setOf("kn", "kan")
+    )
+    /** The sound track in the preferred language, when nothing was chosen for this video or series yet. */
+    fun preferredSound(tracks: List<Track>): Track? {
+        val name = Prefs.soundLanguage.ifEmpty { return null }
+        val codes = soundLanguages[name] ?: return null
+        val all = tracks.filter { it.type == TrackType.AUDIO }
+        return all.firstOrNull { it.lang.lowercase() in codes } ?: all.firstOrNull { it.label.contains(name, ignoreCase = true) }
+    }
+
     fun speed(path: String): Float? = of(path)?.let { k -> if (sp.contains("$k|speed")) sp.getFloat("$k|speed", 1f) else null }
     fun speedChanged(path: String, v: Float) { of(path)?.let { sp.edit().putFloat("$it|speed", v).apply() } }
 

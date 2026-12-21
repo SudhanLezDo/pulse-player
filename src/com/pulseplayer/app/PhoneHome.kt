@@ -228,16 +228,20 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
     var menu by remember { mutableStateOf(false) }
     var link by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
+    var stats by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) PlayerActivity.open(ctx, uri.toString()) }
     val found = remember(d, words, Prefs.sortBy, Prefs.sortDown) {
         Library.sort(if (words.isBlank()) d.videos else d.videos.filter { it.title.contains(words.trim(), true) || it.folder.contains(words.trim(), true) })
     }
     if (link) LinkDialog { link = false }
     if (sorting) SortDialog { sorting = false }
+    if (stats) StatsDialog { stats = false }
     val quiet = words.isBlank() && !searching
     // With series or films above it, the long list of every video is folded away until it is wanted
     val folds = quiet && (d.series.isNotEmpty() || d.movies.isNotEmpty())
     val open = !folds || Prefs.allOpen
+    // An empty search shows nothing yet: only what matches the words is listed
+    val waiting = searching && words.isBlank()
     val columns = posterColumns()
     val broad = breadth()
     Page {
@@ -256,6 +260,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                         MenuLine("Open link", R.drawable.ic_link) { menu = false; link = true }
                         MenuLine("Open a file", R.drawable.ic_folder_open) { menu = false; runCatching { pick.launch(arrayOf("video/*")) } }
                         MenuLine("Sort and view", R.drawable.ic_sort) { menu = false; sorting = true }
+                        MenuLine("Statistics", R.drawable.ic_insights) { menu = false; stats = true }
                     }
                 }
             }
@@ -280,7 +285,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
             if (Prefs.movieRows == 0) item { Swipe { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.width(132.dp).arrive(i + 2)) } } }
             else posters("m", d.movies, { it.path }, columns, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
         }
-        item {
+        if (!waiting) item {
             Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 4.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (!folds) Text(if (words.isNotBlank()) "${found.size} found" else "All videos", Modifier.weight(1f).padding(start = 12.dp), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 else {
@@ -291,8 +296,8 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                 if (open) { ViewButton(Prefs.view) { Prefs.view = it }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true } }
             }
         }
-        if (open && found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
-        if (open) videos(found, refresh, broad)
+        if (open && !waiting && found.isEmpty()) item { Text(if (words.isBlank()) "No videos on this device yet." else "No video matches “$words”.", Modifier.padding(horizontal = 20.dp), color = Quiet, fontSize = 15.sp) }
+        if (open && !waiting) videos(found, refresh, broad)
     }
 }
 
@@ -750,6 +755,53 @@ private fun SortDialog(close: () -> Unit) = Sheet("Sort and view", close) { leav
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
 }
 
+/** How much was watched: totals, the last seven days as bars, and what was watched most. */
+@Composable
+internal fun StatsDialog(close: () -> Unit) = Sheet("Statistics", close) { leave ->
+    var s by remember { mutableStateOf(Stats.summary()) }
+    var asking by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+        listOf("Today" to s.today, "This week" to s.week, "30 days" to s.month).forEachIndexed { i, (name, ms) ->
+            Column(Modifier.weight(1f).arrive(i).clip(RoundedCornerShape(20.dp)).background(RaisedMore).padding(12.dp, 12.dp)) {
+                Text(name, color = Quiet, fontSize = 12.sp)
+                Text(watchTime(ms), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+            }
+        }
+    }
+    StatBars(s.days, if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 600) 64.dp else 110.dp) // a TV is only 540 dp high
+    Line2("All together", watchTime(s.total))
+    Line2("Watched to the end", if (s.finished == 1) "1 video" else "${s.finished} videos")
+    if (s.top.isNotEmpty()) {
+        Text("Most watched", Modifier.padding(top = 16.dp, bottom = 4.dp), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        s.top.forEach { (name, ms) -> Line2(name, watchTime(ms)) }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(10.dp, Alignment.End)) {
+        if (s.total > 0) Chip(if (asking) "Clear all?" else "Clear", asking) { if (asking) { Stats.clear(); s = Stats.summary(); asking = false } else asking = true }
+        Chip("Done", true) { leave() }
+    }
+}
+@Composable private fun Line2(name: String, value: String) = Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(name, Modifier.weight(1f).padding(end = 12.dp), color = Paper, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(value, color = AccentText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+}
+/** Seven bars that grow in, today last. */
+@Composable
+internal fun StatBars(days: List<Pair<java.time.LocalDate, Long>>, tall: androidx.compose.ui.unit.Dp = 110.dp) {
+    val most = days.maxOf { it.second }.coerceAtLeast(1)
+    Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp).height(tall + 22.dp), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
+        days.forEachIndexed { i, (day, ms) ->
+            val grow = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(ms) { kotlinx.coroutines.delay(i * 40L); grow.animateTo(ms.toFloat() / most, androidx.compose.animation.core.spring(0.6f, 300f)) }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().height(tall), contentAlignment = Alignment.BottomCenter) {
+                    Box(Modifier.fillMaxWidth().fillMaxHeight(grow.value.coerceIn(0.03f, 1f)).clip(RoundedCornerShape(10.dp)).background(if (i == days.lastIndex) Glow else Glow.copy(alpha = 0.45f)))
+                }
+                Text(if (i == days.lastIndex) "Today" else day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.getDefault()), Modifier.padding(top = 6.dp), color = Quiet, fontSize = 11.sp, maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun FolderViewDialog(close: () -> Unit) = Sheet("View", close) { leave ->
     ViewChoice(Prefs.folderView, { Prefs.folderView = it }, Prefs.folderColumns) { Prefs.folderColumns = it }
@@ -922,6 +974,12 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
             Group("Playing") {
                 SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
                 SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
+                ChipsLine("Sound language") {
+                    Chip("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }
+                    ShowStore.soundLanguages.keys.forEach { n -> Chip(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } }
+                }
+                ChipsLine("Seek bar") { seekStyles.forEachIndexed { i, n -> Chip(n, Prefs.seekStyle == i) { Prefs.seekStyle = i } } }
+                Box(Modifier.padding(26.dp, 0.dp, 26.dp, 10.dp)) { Track(0.42f, false, wave = true, style = Prefs.seekStyle) }
                 ChipsLine("Double tap skips") { listOf(5, 10, 15, 30).forEach { s -> Chip("$s s", Prefs.seekStep == s) { Prefs.seekStep = s } } }
                 ChipsLine("Video decoding") { decodingNames.forEachIndexed { i, n -> Chip(n, Prefs.engine == i) { Prefs.engine = i } } }
             }

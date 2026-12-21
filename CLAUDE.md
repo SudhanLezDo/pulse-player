@@ -24,11 +24,17 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Zoom past the screen edge on TVs: the TCL video hardware ignores the crop and squeezes the whole picture in. `ExoEngine.place` therefore switches to a TextureView there; never enlarge a SurfaceView past the screen on a TV. The emulator does not show this bug.
 - `Details.kt`: media details (media3-inspector). Tablets: `breadth()` multiplies columns, `Page(narrow = true)` for settings.
 - `test-tools/` (local only, not on GitHub): boot.sh, stop.sh, lib.sh, wall.sh, rel.mjs, ship.sh.
-- `Balance.kt` (phones and tablets, API 28+): left/right for headphones. SoundPulse running → only its value is shown and set through its `LinkProvider`; otherwise ExoPlayer gets a 2-channel `DynamicsProcessing` on its audio session and mpv a lavfi `stereotools` filter (`setBalance`). Never give mpv `audiotrack-session-id`. While SoundPulse boosts, the volume stops at 100 %.
+- `Balance.kt` (phones and tablets, API 28+): left/right for headphones. SoundPulse running → only its value is shown and set through its `LinkProvider`; otherwise ExoPlayer gets a 2-channel `DynamicsProcessing` on its audio session and mpv a lavfi `stereotools` filter (`setBalance`). Never give mpv `audiotrack-session-id`. With SoundPulse 1.2.43+ (`canBoost`) the volume above 100 % IS SoundPulse's booster (`Balance.boost`, 200 % = +6 dB, never both apps boosting); with an older SoundPulse that boosts, the volume stops at 100 %.
 - The emulator runs with -no-audio: mpv hangs at its sound start there (0.4.2 too), so test mpv only on a real device.
 - `FilmLoader` in Motion.kt: the loading film strip in both players.
 - Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
-- Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %.
+- Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %. Phone volume keys move the same scale (`volumeKey`; held, they stop at 100 %); the TV remote keeps the TV volume.
+- Sound timing on ExoPlayer: `DelayedSound` moves the audio renderer's clock (Engine.kt). Sound and subtitle timing are remembered per series (`ShowStore.delay`), with − / + steps (`SliderLine(step = …)`).
+- Subtitle size 20–400 % (`SUB_SMALLEST`/`SUB_LARGEST`), height 0–90 %.
+- Swipe seeking: across the screen = 90 s + up to a quarter of the video (max 15 min), growing with the square of the distance.
+- Seek bar styles: `seekStyles` / `Prefs.seekStyle` in Look.kt (Wave, Straight, Slim, Bold), on phone and TV.
+- `Stats.kt`: watch time per day and per series/film, finished videos; shown by `StatsDialog` (phone ⋮ menu, TV settings). Local only.
+- An empty search lists nothing; only matches are shown.
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.
 - `Buttons.kt`: places of the phone player's buttons (`Layout`) and the drag and drop editor in the settings. New player buttons go into `Control`.

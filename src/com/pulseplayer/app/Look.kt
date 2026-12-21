@@ -576,8 +576,13 @@ fun SeekPreview(p: PlayerActivity, width: Dp, modifier: Modifier = Modifier) {
  * Expressive track: an upright handle with a gap around it. It thickens while it is used,
  * and with [wave] the played part moves gently for as long as the video runs.
  */
+/** The looks of the player's seek bar, see [Track]. */
+val seekStyles = listOf("Wave", "Straight", "Slim", "Bold")
+
 @Composable
-fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark: Float? = null, wave: Boolean = false, bold: Boolean = false) {
+fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark: Float? = null, wave: Boolean = false, bold: Boolean = false, style: Int = 0) {
+    if (style == 2 || style == 3) return PlainTrack(fraction, active, modifier, slim = style == 2)
+    @Suppress("NAME_SHADOWING") val wave = wave && style == 0
     val colors = palette
     val thick by androidx.compose.animation.core.animateDpAsState(if (bold) (if (active) 18.dp else 14.dp) else if (active) 9.dp else 4.dp, Motion.quick(), label = "track")
     val grip by androidx.compose.animation.core.animateDpAsState(if (active) 3.dp else 4.dp, Motion.quick(), label = "grip")
@@ -607,6 +612,28 @@ fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark:
         if (mark != null) drawCircle(if (fraction > mark) OnGlow else colors.paper, 2.dp.toPx(), Offset(size.width * mark, y))
         val k = tall.toPx()
         drawRoundRect(if (colors.dark) Color.White else colors.accentText, Offset(x - g / 2, y - k / 2), Size(g, k), CornerRadius(g / 2))
+    }
+}
+
+/** Slim: a hairline with a round handle. Bold: a full pill that fills up, with the handle inside it. */
+@Composable
+private fun PlainTrack(fraction: Float, active: Boolean, modifier: Modifier, slim: Boolean) {
+    val colors = palette
+    val thick by androidx.compose.animation.core.animateDpAsState(if (slim) (if (active) 5.dp else 3.dp) else if (active) 16.dp else 11.dp, Motion.quick(), label = "track")
+    val knob by androidx.compose.animation.core.animateDpAsState(if (slim) (if (active) 20.dp else 13.dp) else if (active) 10.dp else 6.dp, Motion.quick(), label = "knob")
+    Canvas(modifier.fillMaxWidth().height(34.dp)) {
+        val y = center.y; val h = thick.toPx(); val k = knob.toPx()
+        val x = size.width * fraction.coerceIn(0f, 1f)
+        val round = CornerRadius(h / 2)
+        drawRoundRect(colors.paper.copy(alpha = 0.26f), Offset(0f, y - h / 2), Size(size.width, h), round)
+        if (slim) {
+            drawRoundRect(Glow, Offset(0f, y - h / 2), Size(x.coerceAtLeast(h), h), round)
+            drawCircle(if (colors.dark) Color.White else colors.accentText, k / 2, Offset(x.coerceIn(k / 2, size.width - k / 2), y))
+        } else {
+            val end = x.coerceIn(h, size.width)
+            drawRoundRect(Glow, Offset(0f, y - h / 2), Size(end, h), round)
+            drawCircle(OnGlow, k / 2, Offset((end - h / 2).coerceAtLeast(h / 2), y))
+        }
     }
 }
 

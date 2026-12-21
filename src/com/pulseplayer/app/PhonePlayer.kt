@@ -294,7 +294,7 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
             Time(formatTime(at))
             Box(Modifier.weight(1f).padding(horizontal = 12.dp).height(40.dp).grabHandle("seek", { if (p.duration > 0) ((p.seekTarget ?: p.position).toFloat() / p.duration).coerceIn(0f, 1f) else 0f }, { if (!it && p.scrubbing) p.endScrub() }) {
                 p.scrubTo((p.duration * it).toLong())
-            }.pointerInput("rest") { detectTapGestures { p.wake() } }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering) }
+            }.pointerInput("rest") { detectTapGestures { p.wake() } }, contentAlignment = Alignment.Center) { Track(if (p.duration > 0) at.toFloat() / p.duration else 0f, p.scrubbing, wave = p.playing && !p.buffering, style = Prefs.seekStyle) }
             Box(Modifier.press(CircleShape, "Time left or length") { Prefs.showLeft = !Prefs.showLeft }.padding(4.dp, 8.dp)) { Time(if (p.duration <= 0) (if (p.buffering) "" else "Live") else if (Prefs.showLeft) "-" + formatTime(p.duration - at) else formatTime(p.duration)) }
         }
     }
@@ -391,10 +391,20 @@ fun ChipRow(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), content = content)
 
 @Composable
-fun SliderLine(name: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>, mark: Float? = null, onChange: (Float) -> Unit) = Column(Modifier.padding(top = 8.dp)) {
+fun SliderLine(name: String, value: String, v: Float, range: ClosedFloatingPointRange<Float>, mark: Float? = null, step: ((Int) -> Unit)? = null, onChange: (Float) -> Unit) = Column(Modifier.padding(top = 8.dp)) {
     Row { Text(name, Modifier.weight(1f), color = if (palette.dark) Color(0xD9FFFFFF) else Quiet, fontSize = 13.sp); Text(value, color = Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-    TouchSlider(v, range, Modifier.fillMaxWidth(), mark, onChange)
+    if (step == null) TouchSlider(v.coerceIn(range), range, Modifier.fillMaxWidth(), mark, onChange)
+    else Row(verticalAlignment = Alignment.CenterVertically) {
+        StepButton(R.drawable.ic_remove, "Less") { step(-1) }
+        TouchSlider(v.coerceIn(range), range, Modifier.weight(1f).padding(horizontal = 8.dp), mark, onChange)
+        StepButton(R.drawable.ic_add, "More") { step(1) }
+    }
 }
+/** One small step, for values that must be exact. */
+@Composable private fun StepButton(icon: Int, name: String, onClick: () -> Unit) =
+    Box(Modifier.size(38.dp).press(CircleShape, name, 0.84f, onClick = onClick).background(palette.chip, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = Paper)
+    }
 
 @Composable
 private fun Choice(text: String, selected: Boolean, note: String? = null, onClick: () -> Unit) = Row(
@@ -423,6 +433,11 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 Choice("Resume from ${formatTime(p.resumeAt)}", true) { p.answerResume(true) }
                 Choice("Start from the beginning", false) { p.answerResume(false) }
             }
+            Panel.SERIES_SUBS -> item {
+                val n = p.seriesOffer.size
+                Choice(if (n == 1) "Yes, for 1 more episode" else "Yes, for $n more episodes", true) { p.answerSeries(true) }
+                Choice("No", false) { p.answerSeries(false) }
+            }
             Panel.SHAPE -> item {
                 androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                     AspectMode.choices.forEach { m -> Chip(m.label, p.shape == m) { p.changeZoom(Zoom(m)) } }
@@ -437,7 +452,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 item {
                     var v by remember { mutableIntStateOf(p.volume) }
                     SliderLine("Volume, up to ${p.loudest}%", "$v%", v.toFloat(), 0f..p.loudest.toFloat(), 100f) { x -> v = x.roundToInt(); p.changeVolume(v) }
-                    if (p.audioDelaySupported) SliderLine("Timing", delayText(p.audioDelay), p.audioDelay.toFloat(), -2000f..2000f, 0f) { x -> p.changeAudioDelay((x / 50).roundToInt() * 50L) }
+                    if (p.audioDelaySupported) SliderLine("Sound timing", delayText(p.audioDelay), p.audioDelay.toFloat(), -2000f..2000f, 0f, step = { p.changeAudioDelay(p.audioDelay + it * 50) }) { x -> p.changeAudioDelay((x / 50).roundToInt() * 50L) }
                 }
             }
             Panel.SUBTITLES -> {
@@ -480,7 +495,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 Choice("Picture or sound problem?", false, "Try another way to play this video") { p.switchEngine(); p.show(Screen.HIDDEN) }
             }
             Panel.SUB_STYLE -> item {
-                SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }
+                SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f, step = { p.changeSubDelay(p.subDelay + it * 100) }) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }
                 SubtitleStyle { p.subtitleStyleChanged() }
             }
             Panel.SUB_SEARCH -> {
@@ -503,7 +518,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
 @Composable
 fun SubtitleStyle(changed: () -> Unit) = Column {
     fun set(block: () -> Unit) { block(); changed() }
-    SliderLine("Size", "${Prefs.subSize}%", Prefs.subSize.toFloat(), 50f..250f, 100f) { v -> set { Prefs.subSize = (v / 5).roundToInt() * 5 } }
+    SliderLine("Size", "${Prefs.subSize}%", Prefs.subSize.toFloat(), PlayerActivity.SUB_SMALLEST.toFloat()..PlayerActivity.SUB_LARGEST.toFloat(), 100f, step = { set { Prefs.subSize = (Prefs.subSize + it * 5).coerceIn(PlayerActivity.SUB_SMALLEST, PlayerActivity.SUB_LARGEST) } }) { v -> set { Prefs.subSize = (v / 5).roundToInt() * 5 } }
     ChipRow {
         Fonts.names().forEach { n ->
             val family = remember(n) { runCatching { FontFamily(Fonts.typeface(n, false)) }.getOrNull() }
@@ -524,14 +539,14 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
         Chip("Video's own style", !Prefs.subOverride) { set { Prefs.subOverride = !Prefs.subOverride } }
     }
     SliderLine("Background", "${Prefs.subBackground}%", Prefs.subBackground.toFloat(), 0f..100f) { v -> set { Prefs.subBackground = (v / 5).roundToInt() * 5 } }
-    SliderLine("Height from bottom", "${Prefs.subPosition}%", Prefs.subPosition.toFloat(), 0f..60f) { v -> set { Prefs.subPosition = v.roundToInt() } }
+    SliderLine("Height from bottom", "${Prefs.subPosition}%", Prefs.subPosition.toFloat(), 0f..90f, step = { set { Prefs.subPosition = (Prefs.subPosition + it).coerceIn(0, 90) } }) { v -> set { Prefs.subPosition = v.roundToInt() } }
 }
 
 // ---------------------------------------------------------------- gestures
 
 /**
  * Tap: controls. Hold: double speed, or on a subtitle: select it, then drag moves and two fingers resize it. Double tap: skip at the sides, pause in the middle. Two fingers: zoom, always from the centre.
- * One finger: sideways seeks with a live picture, up / down is brightness (left half) or volume (right half).
+ * One finger: sideways seeks with a live picture (faster the further it goes), up / down is brightness (left half) or volume (right half).
  * Volume stops at 100 %; only a new swipe that starts there goes on to 200 %.
  */
 private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
@@ -588,7 +603,12 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
                     } else if (!p.pinching && !p.holding && usable) {
                         val d = fingers[0].position - down.position
                         if (axis == 0 && d.getDistance() > viewConfiguration.touchSlop * 1.5f) { axis = if (abs(d.x) > abs(d.y)) 1 else 2; grip = fingers[0].position }
-                        if (axis == 1 && p.duration > 0) p.scrubTo(from + (d.x / size.width * minOf(90_000L, p.duration)).toLong()) // across the screen = 90 s
+                        if (axis == 1 && p.duration > 0) {
+                            // Short swipes are exact, long ones go far: across the screen is 90 s plus up to a quarter of the video (15 min at most)
+                            val f = (d.x / size.width).coerceIn(-1.5f, 1.5f)
+                            val far = minOf(p.duration / 4, 15 * 60_000L)
+                            p.scrubTo(from + (f * minOf(90_000L, p.duration) + f * abs(f) * far).toLong())
+                        }
                         if (axis == 2) {
                             val by = (grip.y - fingers[0].position.y) / span
                             if (right) {

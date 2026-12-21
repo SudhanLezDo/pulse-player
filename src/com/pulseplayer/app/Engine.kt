@@ -67,6 +67,8 @@ interface Engine {
     val tracks: List<Track>
     val supportsAudioDelay: Boolean
     fun open(uri: String, startMs: Long, subtitles: List<File>)
+    /** A subtitle file that arrives while the video plays: it is added without starting the video again. */
+    fun addSubtitle(f: File)
     fun setPlaying(play: Boolean)
     /** [rough] jumps to the nearest key frame, which is much quicker. */
     fun seekTo(ms: Long, rough: Boolean = false)
@@ -102,9 +104,10 @@ private fun languageName(code: String?): String? =
 class ExoEngine(private val ctx: Context, private val host: FrameLayout, private val listener: EngineListener) : Engine {
     private val tv = isTv(ctx)
     override val surfaceIsPicture = true
-    override val supportsAudioDelay = false
+    override val supportsAudioDelay = true
 
     @Volatile private var subDelayUs = 0L
+    @Volatile private var audioDelayUs = 0L
     override val surface = SurfaceView(ctx)
     private val subs = SubtitleView(ctx)
     private var enhancer: LoudnessEnhancer? = null
@@ -121,6 +124,13 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
             override fun buildTextRenderers(
                 context: Context, output: TextOutput, outputLooper: Looper, extensionRendererMode: Int, out: ArrayList<Renderer>
             ) { out.add(DelayedText(TextRenderer(output, outputLooper)) { subDelayUs }) }
+            override fun buildAudioRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
+                audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler, eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: ArrayList<Renderer>
+            ) {
+                super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+                for (i in out.indices) out[i] = DelayedSound(out[i]) { audioDelayUs }
+            }
         }.setEnableDecoderFallback(true)
         player = ExoPlayer.Builder(ctx, renderers)
             .setHandleAudioBecomingNoisy(true)
@@ -154,7 +164,8 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
                     val groups = t.groups.filter { it.type == type }
                     if (groups.isNotEmpty() && groups.none { it.isSupported }) return fail("unsupported track")
                 }
-                if (Slow.has(kind())) return listener.onSlow(kind())
+                // Only Automatic hands over; otherwise the tracks must still reach the menus (they never did with Power saving)
+                if (Prefs.engine == 0 && Slow.has(kind())) return listener.onSlow(kind())
                 listener.onTracks()
             }
         })
@@ -206,22 +217,34 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
         return listOfNotNull(languageName(f.language), f.label, codec, channels).distinct().joinToString(" · ").ifBlank { "Track $n" }
     }
 
-    override fun open(uri: String, startMs: Long, subtitles: List<File>) {
-        val configs = subtitles.mapNotNull { f ->
-            val mime = when (f.extension.lowercase()) {
-                "srt" -> MimeTypes.APPLICATION_SUBRIP
-                "ass", "ssa" -> MimeTypes.TEXT_SSA
-                "vtt" -> MimeTypes.TEXT_VTT
-                "ttml" -> MimeTypes.APPLICATION_TTML
-                else -> return@mapNotNull null
-            }
-            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f)).setMimeType(mime).setLabel(f.name).build()
+    private var configs = listOf<MediaItem.SubtitleConfiguration>()
+    private var parsed: Uri = Uri.EMPTY
+    private fun config(f: File): MediaItem.SubtitleConfiguration? {
+        val mime = when (f.extension.lowercase()) {
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ttml" -> MimeTypes.APPLICATION_TTML
+            else -> return null
         }
-        val parsed = if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri)
+        return MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(f)).setMimeType(mime).setLabel(f.name).build()
+    }
+    override fun open(uri: String, startMs: Long, subtitles: List<File>) {
+        configs = subtitles.mapNotNull { config(it) }
+        parsed = if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri)
         player.setMediaItem(MediaItem.Builder().setUri(parsed).setSubtitleConfigurations(configs).build(), startMs)
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() // off until the player asks for one
         player.prepare()
         player.playWhenReady = true
+    }
+
+    /** Same player, same place, same play or pause: only the list of subtitle files changes. */
+    override fun addSubtitle(f: File) {
+        val c = config(f) ?: return
+        configs = configs + c
+        movedAt = android.os.SystemClock.uptimeMillis()
+        player.setMediaItem(MediaItem.Builder().setUri(parsed).setSubtitleConfigurations(configs).build(), player.currentPosition)
+        player.prepare()
     }
 
     private var movedAt = android.os.SystemClock.uptimeMillis()
@@ -251,7 +274,8 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
         subDelayUs = ms * 1000
         player.seekTo(player.currentPosition) // redraw the current line with the new timing
     }
-    override fun setAudioDelay(ms: Long) {}
+    /** The sound keeps its pace; the picture follows a clock that is moved by the delay. */
+    override fun setAudioDelay(ms: Long) { audioDelayUs = ms * 1000; movedAt = android.os.SystemClock.uptimeMillis() } // pictures skipped to catch up are no sign of a slow device
 
     override fun select(type: TrackType, id: String?) {
         val c = if (type == TrackType.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_TEXT
@@ -333,6 +357,28 @@ private class DelayedText(private val inner: Renderer, private val delayUs: () -
     override fun supportsResetPositionWithoutKeyFrameReset(positionUs: Long) = inner.supportsResetPositionWithoutKeyFrameReset(positionUs)
     override fun setPlaybackSpeed(currentPlaybackSpeed: Float, targetPlaybackSpeed: Float) =
         inner.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed)
+    override fun enableMayRenderStartOfStream() = inner.enableMayRenderStartOfStream()
+    override fun release() = inner.release()
+}
+
+/**
+ * Audio delay for ExoPlayer, which has none of its own: the audio renderer is the clock of the player, so its clock is moved.
+ * A later clock shows later pictures, which makes the sound come later than the picture.
+ */
+@OptIn(UnstableApi::class)
+private class DelayedSound(private val inner: Renderer, private val delayUs: () -> Long) : Renderer by inner {
+    private val clock: androidx.media3.exoplayer.MediaClock? = inner.mediaClock?.let { c ->
+        object : androidx.media3.exoplayer.MediaClock {
+            override fun getPositionUs() = c.positionUs + delayUs()
+            override fun hasSkippedSilenceSinceLastCall() = c.hasSkippedSilenceSinceLastCall()
+            override fun setPlaybackParameters(p: androidx.media3.common.PlaybackParameters) = c.setPlaybackParameters(p)
+            override fun getPlaybackParameters(): androidx.media3.common.PlaybackParameters = c.playbackParameters
+        }
+    }
+    override fun getMediaClock() = clock
+    override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long) = inner.getDurationToProgressUs(positionUs, elapsedRealtimeUs)
+    override fun supportsResetPositionWithoutKeyFrameReset(positionUs: Long) = inner.supportsResetPositionWithoutKeyFrameReset(positionUs)
+    override fun setPlaybackSpeed(currentPlaybackSpeed: Float, targetPlaybackSpeed: Float) = inner.setPlaybackSpeed(currentPlaybackSpeed, targetPlaybackSpeed)
     override fun enableMayRenderStartOfStream() = inner.enableMayRenderStartOfStream()
     override fun release() = inner.release()
 }
@@ -421,6 +467,13 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     }
 
     private fun ui(block: () -> Unit) { main.post { if (!released) block() } }
+
+    override fun addSubtitle(f: File) {
+        subtitleFiles = subtitleFiles + f
+        if (!loaded) return // added with the others when the file is loaded
+        mpv.command(arrayOf("sub-add", f.path, "select", f.name))
+        readTracks()
+    }
 
     override fun event(eventId: Int) {
         if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) ui {

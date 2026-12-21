@@ -121,6 +121,29 @@ object OnlineSubs {
         status = if (found.isEmpty()) "No subtitles for this one yet." else ""
     }
 
+    /**
+     * The other episodes of a series, after a subtitle was chosen for one: for each, the best match of the same show and language,
+     * saved like a chosen one. Runs quietly, without touching the search shown in the player. Returns how many were saved.
+     */
+    suspend fun fetchSeries(ctx: Context, m: TitleMatch, language: String, paths: List<String>, progress: (Int) -> Unit): Int = withContext(Dispatchers.IO) {
+        var saved = 0
+        paths.forEachIndexed { i, p ->
+            runCatching {
+                val name = VideoName.parse(File(p).nameWithoutExtension)
+                val a = get("$SUBTITLES/subtitles/series/${m.id}:${name.season ?: 1}:${name.episode ?: 1}.json").optJSONArray("subtitles") ?: JSONArray()
+                val file = p.substringAfterLast('/').lowercase()
+                val best = (0 until a.length()).map { a.getJSONObject(it) }
+                    .filter { it.optString("lang").lowercase() == language && it.optString("url").startsWith("https://") }
+                    .maxByOrNull { s -> similarity(file, listOf("movieReleaseName", "subtitleFileName").map { s.optString(it) }.firstOrNull { it.isNotBlank() && it != "null" }.orEmpty().lowercase()) }
+                    ?: return@runCatching
+                val bytes = bytes(best.optString("url"))
+                if (String(bytes, Charsets.UTF_8).contains("-->")) { save(ctx, bytes, p, shortCode(language)); saved++ }
+            }
+            withContext(Dispatchers.Main) { progress(i + 1) }
+        }
+        saved
+    }
+
     private val SPLIT = Regex("[^a-z0-9]+")
     private val SOURCE = setOf("bluray", "brrip", "bdrip", "web", "webrip", "dl", "hdtv", "dvdrip", "hdrip", "cam", "remux", "nf", "amzn", "dsnp")
     /** Subtitles made for the same release are in time with the picture: same source counts most, then shared words. */
