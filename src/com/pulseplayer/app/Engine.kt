@@ -383,6 +383,27 @@ private class DelayedSound(private val inner: Renderer, private val delayUs: () 
     override fun release() = inner.release()
 }
 
+/**
+ * Without a settings file the font library behind mpv's subtitles looks at every font of the device on every start
+ * (0.6 s on a TV, before the film even opens). With one it keeps what it found in a cache and reads only that next time.
+ * The fonts of the device stay in use, so Tamil and other scripts still show.
+ */
+private fun fontCache(ctx: Context) = runCatching {
+    val conf = File(ctx.filesDir, "fonts.conf")
+    val cache = File(ctx.cacheDir, "fontconfig").apply { mkdirs() }
+    val dirs = listOf("/system/fonts", "/product/fonts", "/system/product/fonts", "/system_ext/fonts").filter { File(it).isDirectory }
+    // The names the subtitle settings use, each with the Android fonts it means (else the first font found would be taken)
+    val families = listOf(
+        "sans-serif" to "Roboto,Noto Sans,Droid Sans", "sans-serif-condensed" to "Roboto Condensed,Roboto", "serif" to "Noto Serif,Droid Serif",
+        "monospace" to "Droid Sans Mono,Cutive Mono", "casual" to "Coming Soon,Roboto", "cursive" to "Dancing Script,Roboto"
+    )
+    val aliases = families.joinToString("") { (name, real) -> "  <alias><family>$name</family><prefer>" + real.split(",").joinToString("") { "<family>$it</family>" } + "</prefer></alias>\n" }
+    val text = "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"fonts.dtd\">\n<fontconfig>\n" +
+        dirs.joinToString("") { "  <dir>$it</dir>\n" } + "  <cachedir>${cache.path}</cachedir>\n" + aliases + "</fontconfig>\n"
+    if (!conf.exists() || conf.readText() != text) conf.writeText(text)
+    android.system.Os.setenv("FONTCONFIG_FILE", conf.path, true)
+}
+
 // ---------------------------------------------------------------- mpv: everything the chip cannot open
 
 class MpvEngine(private val ctx: Context, private val host: FrameLayout, private val listener: EngineListener) :
@@ -393,6 +414,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     private val main = Handler(Looper.getMainLooper())
     override val surface = SurfaceView(ctx)
     private var scrubbing = false
+    @Suppress("unused") private val fonts = fontCache(ctx) // before mpv starts: its subtitle fonts read this
     private val mpv: MPVLib = MPVLib.create(ctx) ?: throw IllegalStateException("mpv could not start")
     private var pending: (() -> Unit)? = null
     private var subtitleFiles: List<File> = emptyList()
@@ -461,6 +483,8 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
         else uri.removePrefix("file://").let { if (uri.startsWith("file://")) Uri.decode(it) else it }
         val load = {
             mpv.setPropertyString("start", if (startMs > 0) "${startMs / 1000.0}" else "none")
+            // Resuming starts at the picture just before the place: exact would decode up to a second more first
+            if (startMs > 0) mpv.setPropertyString("hr-seek", "no")
             mpv.command(arrayOf("loadfile", source))
         }
         if (surface.holder.surface?.isValid == true) load() else pending = load
@@ -476,6 +500,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     }
 
     override fun event(eventId: Int) {
+        if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) ui { mpv.setPropertyString("hr-seek", "default") } // exact again for every seek after the start
         if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) ui {
             loaded = true
             buffering = false

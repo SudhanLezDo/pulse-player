@@ -28,7 +28,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - The emulator runs with -no-audio: mpv hangs at its sound start there (0.4.2 too), so test mpv only on a real device.
 - `FilmLoader` in Motion.kt: the loading film strip in both players.
 - Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
-- Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %. Phone volume keys move the same scale (`volumeKey`; held, they stop at 100 %); the TV remote keeps the TV volume.
+- Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %. Phone volume keys move the same scale (`volumeKey`; held, they stop at 100 %; below 100 % exactly one device step per press, never via percent; with headphones a blocked step calls `adjustStreamVolume(ADJUST_RAISE, FLAG_SHOW_UI)` so Android asks about the safe level); the TV remote keeps the TV volume.
 - Sound timing on ExoPlayer: `DelayedSound` moves the audio renderer's clock (Engine.kt). Sound and subtitle timing are remembered per series (`ShowStore.delay`), with − / + steps (`SliderLine(step = …)`).
 - Subtitle size 20–400 % (`SUB_SMALLEST`/`SUB_LARGEST`), height 0–90 %.
 - Swipe seeking: across the screen = 90 s + up to a quarter of the video (max 15 min), growing with the square of the distance.
@@ -39,6 +39,10 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Downloaded subtitles are added to the running video (`Engine.addSubtitle`), never by reopening it. In a series the player then asks "Other episodes too?" (`Panel.SERIES_SUBS`) and `OnlineSubs.fetchSeries` saves the best match for each episode in the folder.
 - ExoEngine hands over to mpv for a "slow" kind of video only on Automatic; otherwise `onTracks` must still run (before 0.6.0 tracks never reached the menus on Power saving).
 - TV first page: the spotlight shows one card's text at a time (`key(spot)` + fade-in), never a cross-fade. TV series page: name and story stay fixed, only the episodes scroll; cards say "E3 · …" instead of a number badge.
+- TV first page, measured on the TCL with `dumpsys gfxinfo` (keep late frames under 1 %): the focused card stays at the left and the row glides (`pivot`), the page snaps to the focused row (`snapRow`, `OnlyIfHidden`). The header changes 170 ms after a step, title first and the rest a frame later, and fades with `ModulateAlpha`; building it all in one frame during the glide made 3 % late frames.
+- Ratings and stories: `FilmInfo.warm` reads them all when the page opens, `peek` shows them at once.
+- mpv start: `fontCache` writes a fonts.conf with a cache (without it 0.6 s per start) and maps the family names to Android fonts; resuming starts at a keyframe (`hr-seek=no` until playback-restart). Press to first picture on the TV: about 1 s.
+- Testing on the TV: send a key only while Pulse Player is the top activity, else it lands in the launcher.
 - A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

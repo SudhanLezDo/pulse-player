@@ -1,7 +1,7 @@
 {
-  "versionCode": 21,
-  "versionName": "0.6.2",
+  "versionCode": 22,
+  "versionName": "0.6.3",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "635426eeb438bcadcb5f3ef9936747248186d5a22bdc92ec40cfa6a617c938da",
-  "notes": "Phone volume keys: up no longer gets stuck. With headphones, Android asks once before going above the safe level."
+  "sha256": "2d499804c62bfcf1272136d68fe340946e39e591cd77aed83321a4c4af80c897",
+  "notes": "TV: films start about twice as fast, ratings and stories are there at once, rows glide under the focused card, and the title changes smoothly."
 }

@@ -28,8 +28,22 @@ object FilmInfo {
         return File(File(ctx.filesDir, "films").apply { mkdirs() }, id)
     }
 
+    /** Answers already read in this run, so a page can show them in its first picture. */
+    private val memory = java.util.concurrent.ConcurrentHashMap<String, Film>()
+    private fun key(title: String, year: Int?, series: Boolean) = "$series|${title.lowercase()}|$year"
+    fun peek(title: String, year: Int?, series: Boolean): Film? = memory[key(title, year, series)]
+
+    /** Reads (and if needed fetches) the given titles one after the other, before anybody looks at them. */
+    suspend fun warm(ctx: Context, titles: List<Triple<String, Int?, Boolean>>) {
+        if (!Prefs.filmInfo) return
+        titles.distinct().forEach { (t, y, s) -> if (peek(t, y, s) == null) get(ctx, t, y, s) }
+    }
+
     suspend fun get(ctx: Context, title: String, year: Int?, series: Boolean): Film? = withContext(Dispatchers.IO) {
-        val f = file(ctx, "$series|${title.lowercase()}|$year")
+        get0(ctx, title, year, series)?.also { memory[key(title, year, series)] = it }
+    }
+    private suspend fun get0(ctx: Context, title: String, year: Int?, series: Boolean): Film? = withContext(Dispatchers.IO) {
+        val f = file(ctx, key(title, year, series))
         val age = System.currentTimeMillis() - f.lastModified()
         // An empty file means "not known"; that is asked again after a few days
         if (f.exists() && age < (if (f.length() == 0L) 3 else 30) * DAY) return@withContext read(f)
@@ -68,6 +82,7 @@ object FilmInfo {
 fun rememberFilm(title: String, year: Int?, series: Boolean): Film? {
     val ctx = LocalContext.current
     val on = Prefs.filmInfo
-    val film by produceState<Film?>(null, title, year, on) { value = if (on) FilmInfo.get(ctx, title, year, series) else null }
+    // What is known already is there in the first picture; the rest follows
+    val film by produceState(if (on) FilmInfo.peek(title, year, series) else null, title, year, on) { value = if (on) FilmInfo.get(ctx, title, year, series) else null }
     return film
 }

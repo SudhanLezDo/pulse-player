@@ -5,6 +5,12 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
@@ -156,6 +162,7 @@ private object VideoParts {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     val ctx = LocalContext.current
@@ -163,7 +170,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     var spot by remember { mutableStateOf(Spot("", "")) }
     var next by remember { mutableStateOf(spot) }
     val light = remember { { s: Spot -> next = s } }
-    LaunchedEffect(next) { if (spot.title.isNotEmpty()) kotlinx.coroutines.delay(140); spot = next } // not for every card on a long way
+    LaunchedEffect(next) { if (spot.title.isNotEmpty()) kotlinx.coroutines.delay(170); spot = next } // when the row has nearly come to rest, and not for every card on a long way
     var ask by remember { mutableStateOf<String?>(null) }
     ask?.let { HideDialog(it) { ask = null } }
     // The first card there is; a card that had the focus before wins
@@ -172,26 +179,34 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     }
     val target = remember(start) { remote.last ?: start }
     LaunchedEffect(target) { remote.focus.requestFocusSafely() }
+    // Ratings and stories of everything on this page, read before the focus gets there
+    LaunchedEffect(d) {
+        FilmInfo.warm(ctx, d.recent.mapNotNull { r -> plain(r, d).let { v -> if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null } } +
+            d.series.map { Triple(it.title, it.year, true) } + d.movies.map { Triple(it.name.title, it.name.year, false) })
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(48.dp, 26.dp, 48.dp, 0.dp).height(184.dp)) {
             Column(Modifier.weight(1f)) {
                 Brand(24.dp, 15.sp, Modifier.padding(bottom = 8.dp))
-                // Only one card's text at a time: the old one goes at once and the new one fades in.
-                // A cross-fade left the old text under the new one when the focus moved on quickly.
-                val now = spot
-                key(now) {
-                    @Suppress("NAME_SHADOWING") val spot = now
-                    val shown = remember { androidx.compose.animation.core.Animatable(0f) }
-                    LaunchedEffect(Unit) { shown.animateTo(1f, androidx.compose.animation.core.tween(220)) }
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }) {
+                // Fade through: the old text leaves quickly, the new one follows and glides up a little. Never an empty moment,
+                // and two cards with the same title keep it still and change only the line below
+                AnimatedContent(spot, Modifier.fillMaxSize(), { EnterTransition.None togetherWith ExitTransition.None using null }, contentKey = { it.title }, label = "spot") { spot ->
+                    val here = transition.targetState == EnterExitState.Visible
+                    val shown = transition.animateFloat({ if (targetState == EnterExitState.Visible) tween(260, 50, FastOutSlowInEasing) else tween(110) }, label = "shown") { if (it == EnterExitState.Visible) 1f else 0f }
+                    // ModulateAlpha: fading through an extra layer as wide as the screen costs a TV half of its time per picture
+                    Box(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha; alpha = shown.value; if (here) translationY = (1 - shown.value) * 10.dp.toPx() }) {
                     // Asked only when the focus rests here, not for every card on the way
                     var rests by remember { mutableStateOf(false) }
-                    LaunchedEffect(Unit) { kotlinx.coroutines.delay(400); rests = true }
-                    val film = if (rests && spot.film != null) rememberFilm(spot.film.first, spot.film.second, spot.film.third) else null
+                    // Title first, the block below it two pictures later (all still invisible then): together they were one late picture per step
+                    var more by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { withFrameNanos { }; more = true; kotlinx.coroutines.delay(400); rests = true }
+                    val known = spot.film?.let { FilmInfo.peek(it.first, it.second, it.third) } != null
+                    val film = if ((rests || known) && spot.film != null) rememberFilm(spot.film.first, spot.film.second, spot.film.third) else null
                     Column(Modifier.fillMaxWidth()) {
                         Text(film?.name?.ifEmpty { null } ?: spot.title, color = Paper, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp)
                         Text(spot.detail, Modifier.padding(top = 3.dp), color = Quiet, fontSize = 15.sp, maxLines = 1)
-                        AnimatedVisibility(film != null, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.quickFade())) { film?.let { f -> Column(Modifier.widthIn(max = 720.dp)) {
+                        val atOnce = remember { known }
+                        AnimatedVisibility(film != null && more, enter = if (atOnce) EnterTransition.None else fadeIn(Motion.fade()), exit = fadeOut(Motion.quickFade())) { film?.let { f -> Column(Modifier.widthIn(max = 720.dp)) {
                             Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (f.rating.isNotEmpty()) { Icon(painterResource(R.drawable.ic_star), null, Modifier.size(16.dp), tint = Glow); Text(f.rating + " IMDb", Modifier.padding(start = 4.dp, end = 12.dp), color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                                 Text(f.genres, color = Quiet, fontSize = 14.sp, maxLines = 1)
@@ -209,7 +224,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
         val rows = rememberLazyListState()
         BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = (maxHeight - 236.dp).coerceAtLeast(40.dp) // so that the last row can come up too
-        CompositionLocalProvider(LocalRows provides rows) {
+        CompositionLocalProvider(LocalRows provides rows, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides OnlyIfHidden) {
         LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(bottom = room)) {
             if (d.recent.isNotEmpty()) shelf("Continue watching", 0, null) {
                 items(d.recent, key = { it.path }) { r ->
@@ -255,11 +270,40 @@ private fun Modifier.snapRow(key: String): Modifier {
     }
 }
 
+/** The page itself moves only for something that is not fully in view; [snapRow] does the rest. A TV's default moves it on every step sideways. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private object OnlyIfHidden : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) =
+        if (offset < 0f) offset else if (offset + size > containerSize) minOf(offset, offset + size - containerSize) else 0f
+}
+
+/**
+ * Like Google TV: the focused card keeps its place at the start of the row and the row glides under it on every press,
+ * instead of the focus walking to the edge and the row then jumping along.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun pivot(): androidx.compose.foundation.gestures.BringIntoViewSpec {
+    val lead = with(androidx.compose.ui.platform.LocalDensity.current) { 44.dp.toPx() }
+    return remember(lead) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            @Suppress("OVERRIDE_DEPRECATION")
+            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> = androidx.compose.animation.core.spring(stiffness = 500f, dampingRatio = 1f)
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - lead
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun LazyListScope.shelf(name: String, count: Int, all: (() -> Unit)?, content: LazyListScope.() -> Unit) = item(key = "shelf$name") {
     TvHead(name, count)
-    LazyRow(Modifier.arrive(1).snapRow("shelf$name"), contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pivot()) {
+    // The cards next to the visible ones are ready before they glide in
+    val row = rememberLazyListState(androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = 480.dp, behind = 480.dp))
+    LazyRow(Modifier.arrive(1).snapRow("shelf$name"), row, contentPadding = PaddingValues(horizontal = 44.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         content()
         if (all != null) item(key = "all") { TvShowAll(all) }
+    }
     }
 }
 
