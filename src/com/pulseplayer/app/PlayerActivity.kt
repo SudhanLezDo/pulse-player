@@ -499,14 +499,23 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     /** Phones: the volume keys move this player's own scale. Held, they stop at 100 %; a new press goes on to the boost. */
     private fun volumeKey(up: Boolean, repeat: Int) {
         val now = volume
-        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        val next = when {
-            up && now >= 100 -> if (now == 100 && repeat > 0) 100 else now + 10
-            up -> (audio.getStreamVolume(AudioManager.STREAM_MUSIC) + 1) * 100 / max
-            now > 100 -> maxOf(100, now - 10)
-            else -> (audio.getStreamVolume(AudioManager.STREAM_MUSIC) - 1).coerceAtLeast(0) * 100 / max
+        when {
+            up && now >= 100 -> changeVolume(if (now == 100 && repeat > 0) 100 else now + 10)
+            !up && now > 100 -> changeVolume(maxOf(100, now - 10))
+            else -> {
+                // Below 100 % exactly one of the phone's own steps: going through percent rounded back to the same step on phones with many steps
+                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                val step = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val want = (step + if (up) 1 else -1).coerceIn(0, max)
+                runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0) }
+                val got = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                // Headphones: Android keeps an app below the safe level until the user agrees in its own question
+                if (up && got < want) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI) }
+                val level = audio.getStreamVolume(AudioManager.STREAM_MUSIC).let { if (it >= max) 100 else it * 100 / max }
+                if (boost != 100 && !shared) changeBoost(100)
+                showGauge(Gauge.VOLUME, level)
+            }
         }
-        changeVolume(next)
     }
     val brightness: Int get() = window.attributes.screenBrightness.let { if (it < 0) 50 else (it * 100).toInt() }
     fun changeBrightness(v: Int) {

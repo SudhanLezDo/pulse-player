@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "0.6.1",
+  "versionCode": 21,
+  "versionName": "0.6.2",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "22ef36ec34f63876b318ce5ab1f8370aece45ef2be6cdc06b60b2afcd1befa74",
-  "notes": "TV: the row you move to comes up right under the title, so nothing of the row above shows any more."
+  "sha256": "635426eeb438bcadcb5f3ef9936747248186d5a22bdc92ec40cfa6a617c938da",
+  "notes": "Phone volume keys: up no longer gets stuck. With headphones, Android asks once before going above the safe level."
 }
