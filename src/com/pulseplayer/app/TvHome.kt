@@ -234,7 +234,8 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
             TvRound(R.drawable.ic_settings, "Settings") { go(Place.Options) }
         }
         // The focused row always moves up to just below the spotlight: nothing of the row above it stays in view
-        val rows = rememberLazyListState()
+        // The rows below and above are built before the focus moves there; building one on the step itself made a late picture
+        val rows = rememberLazyListState(androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(ahead = 640.dp, behind = 320.dp))
         BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = (maxHeight - 236.dp).coerceAtLeast(40.dp) // so that the last row can come up too
         CompositionLocalProvider(LocalRows provides rows, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides OnlyIfHidden) {
@@ -670,9 +671,12 @@ private class TvChoice(val title: String, val names: List<String>, val now: Int,
 private fun TvChooser(c: TvChoice, close: () -> Unit) = Sheet(c.title, close) { leave ->
     val here = remember { FocusRequester() }
     LaunchedEffect(Unit) { here.requestFocusSafely() }
+    // The tick moves to the new choice and is seen for a moment before the popup leaves
+    var now by remember { mutableIntStateOf(c.now) }
+    val scope = rememberCoroutineScope()
     c.names.forEachIndexed { i, n ->
         Column {
-            OptionRow(n, null, i == c.now, if (i == c.now) Modifier.focusRequester(here) else Modifier, dot = c.dots?.getOrNull(i)) { c.pick(i); leave() }
+            OptionRow(n, null, i == now, if (i == c.now) Modifier.focusRequester(here) else Modifier, dot = c.dots?.getOrNull(i)) { if (i != now) { now = i; c.pick(i) }; scope.launch { kotlinx.coroutines.delay(300); leave() } }
             if (c.seek) Box(Modifier.padding(14.dp, 0.dp, 14.dp, 6.dp)) { Track(0.42f, false, wave = true, style = i) }
         }
     }

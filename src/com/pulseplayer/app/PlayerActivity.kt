@@ -207,8 +207,24 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             panel = Panel.RESUME; screen = Screen.PANEL
         } else {
             if (resumeAt > 0) toast("Resumed at ${formatTime(resumeAt)}")
-            open(Prefs.engine == 2, resumeAt)
+            afterEntering { open(Prefs.engine == 2, resumeAt) }
         }
+    }
+
+    // ---- the opening zoom first, then the film: starting the video while the window still zooms in made the TV's graphics chip drop pictures
+    private var entered = false
+    private var waiting: (() -> Unit)? = null
+    private val enterFallback = Runnable { onEnterAnimationComplete() } // in case a system never reports the end
+    private fun afterEntering(go: () -> Unit) {
+        if (entered) { go(); return }
+        waiting = go
+        root.removeCallbacks(enterFallback); root.postDelayed(enterFallback, 600)
+    }
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        entered = true
+        root.removeCallbacks(enterFallback)
+        waiting?.let { waiting = null; it() }
     }
 
     fun answerResume(resume: Boolean) {

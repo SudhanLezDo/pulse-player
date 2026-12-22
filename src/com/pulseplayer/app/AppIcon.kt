@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,10 +38,14 @@ object AppIcon {
         Choice("Midnight", "Midnight", listOf(Color(0xFF5A6478), Color(0xFF262B36), Color(0xFF0B0D12))),
     )
 
+    /** Read once, then kept, so the logo in the app can follow it without asking the system on every picture. */
+    private var chosen by androidx.compose.runtime.mutableStateOf<Choice?>(null)
+
     private fun component(ctx: Context, key: String) = ComponentName(ctx, "${ctx.packageName}.Icon$key")
 
     /** The enabled one, read from the system so it is right even after a reinstall. */
-    fun current(ctx: Context): Choice {
+    fun current(ctx: Context): Choice = chosen ?: read(ctx).also { chosen = it }
+    private fun read(ctx: Context): Choice {
         val pm = ctx.packageManager
         return all.firstOrNull { c ->
             when (pm.getComponentEnabledSetting(component(ctx, c.key))) {
@@ -52,6 +58,7 @@ object AppIcon {
 
     /** The new one first, then the others off, so there is never a moment without an icon. Some launchers close the app once. */
     fun set(ctx: Context, key: String) {
+        chosen = all.first { it.key == key }
         val pm = ctx.packageManager
         pm.setComponentEnabledSetting(component(ctx, key), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         all.filter { it.key != key }.forEach {

@@ -1,7 +1,7 @@
 {
-  "versionCode": 27,
-  "versionName": "0.6.8",
+  "versionCode": 28,
+  "versionName": "0.6.9",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "980b07d52b17db91a7d7f091df1d9782dfa8d7cf557e2bd0bb1fbb2e3fdf993c",
-  "notes": "Choose the app icon: Classic, Ocean, Forest, Berry, Violet or Midnight, on phone and TV (with a matching TV banner)."
+  "sha256": "47c1aeba84d8eeda47640fe4bec72d333fa7665b22d2e3e40f335dfe83277d44",
+  "notes": "14 new vivid accent colours (red, emerald, royal blue, hot pink and more). Smooth opening: the zoom first, then the film. The logo follows the chosen app icon. Choices in settings are seen before the popup leaves. Smoother moves between rows on the TV."
 }

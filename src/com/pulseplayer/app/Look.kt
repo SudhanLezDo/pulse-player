@@ -120,8 +120,25 @@ val accents = listOf(
     Accent("Yellow", Color(0xFFF3D36B), Color(0xFF231B00), Color(0xFF715C00), Color(0xFF4E400B), Color(0xFFFCE9A6)),
     Accent("Red", Color(0xFFFFA79B), Color(0xFF3A0905), Color(0xFFB3261E), Color(0xFF652620), Color(0xFFFFDAD5)),
     Accent("Pink", Color(0xFFFFADD2), Color(0xFF3A0722), Color(0xFFA2326E), Color(0xFF632A48), Color(0xFFFFD9E8)),
-    Accent("Purple", Color(0xFFCDBDFF), Color(0xFF1F0F4B), Color(0xFF6547B4), Color(0xFF41327A), Color(0xFFE7DEFF))
+    Accent("Purple", Color(0xFFCDBDFF), Color(0xFF1F0F4B), Color(0xFF6547B4), Color(0xFF41327A), Color(0xFFE7DEFF)),
+    // Vivid: strong colours (the user asked for bright red, green and more). Added after the soft ones, so saved choices keep their place.
+    Accent("Vivid red", Color(0xFFFF3B30), Color(0xFFFFFFFF), Color(0xFFC62828), Color(0xFF5C1A16), Color(0xFFFFD6D2)),
+    Accent("Crimson", Color(0xFFE5193C), Color(0xFFFFFFFF), Color(0xFFA8102B), Color(0xFF4E0E1A), Color(0xFFFFD3DA)),
+    Accent("Deep orange", Color(0xFFFF5722), Color(0xFFFFFFFF), Color(0xFFD84315), Color(0xFF5A2210), Color(0xFFFFD8CC)),
+    Accent("Amber", Color(0xFFFFB300), Color(0xFF261A00), Color(0xFFB37A00), Color(0xFF4D3700), Color(0xFFFFE7A8)),
+    Accent("Gold", Color(0xFFFFD600), Color(0xFF221D00), Color(0xFF9E8600), Color(0xFF4A3F00), Color(0xFFFFF4A8)),
+    Accent("Lime", Color(0xFFAEEA00), Color(0xFF1B2600), Color(0xFF5C7A00), Color(0xFF34420A), Color(0xFFE6F8A8)),
+    Accent("Emerald", Color(0xFF00C853), Color(0xFF00210C), Color(0xFF00873A), Color(0xFF0B3D22), Color(0xFFB9F6CA)),
+    Accent("Mint", Color(0xFF1DE9B6), Color(0xFF002118), Color(0xFF00A37A), Color(0xFF0B4436), Color(0xFFC2FBEA)),
+    Accent("Sky", Color(0xFF00B0FF), Color(0xFF001E2E), Color(0xFF0077B3), Color(0xFF0B3A55), Color(0xFFC7EEFF)),
+    Accent("Royal blue", Color(0xFF2F6BFF), Color(0xFFFFFFFF), Color(0xFF1E4FD6), Color(0xFF142A66), Color(0xFFD6E2FF)),
+    Accent("Indigo", Color(0xFF536DFE), Color(0xFFFFFFFF), Color(0xFF3949AB), Color(0xFF1E2766), Color(0xFFDCE0FF)),
+    Accent("Magenta", Color(0xFFE040FB), Color(0xFF2D0035), Color(0xFF9C1FB0), Color(0xFF4A1456), Color(0xFFF7D3FF)),
+    Accent("Hot pink", Color(0xFFFF2E93), Color(0xFFFFFFFF), Color(0xFFC2185B), Color(0xFF5A1233), Color(0xFFFFD1E6)),
+    Accent("Mono", Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFF202124), Color(0xFF3C3C3C), Color(0xFFF1F1F1))
 )
+/** The first ones are soft, the rest vivid; the phone shows them in two groups. */
+const val SOFT_ACCENTS = 8
 val accent: Accent get() = accents[Prefs.accent.coerceIn(accents.indices)]
 val Glow: Color get() = accent.bright
 val OnGlow: Color get() = accent.onBright
@@ -541,9 +558,9 @@ fun Thumb(path: String, modifier: Modifier) {
 /** The app's icon and name, the same drawing as the launcher icon. */
 @Composable
 fun Brand(size: Dp, text: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.pop(from = 0.5f).size(size).clip(RoundedCornerShape(size * 0.3f)).background(Color(0xFF24180F)), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.ic_fg), null, Modifier.requiredSize(size * 1.45f))
-    }
+    // The same picture as the launcher icon the user chose
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    AppIconPreview(AppIcon.current(ctx), size, isTv(ctx), Modifier.pop(from = 0.5f))
     Text("Pulse Player", Modifier.padding(start = size * 0.28f), color = Paper, fontSize = text, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.03).em, maxLines = 1)
 }
 

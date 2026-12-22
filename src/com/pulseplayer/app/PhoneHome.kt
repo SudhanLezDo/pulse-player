@@ -439,10 +439,8 @@ private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Un
     Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
         HeaderName(kind.label, count, 0f, "Show all " + kind.label.lowercase(), all)
         Spacer(Modifier.weight(1f))
-        // A small soft circle; its picture is the layout it has now (one row to swipe, a list of rows, or a grid)
-        Box(Modifier.padding(end = 10.dp).size(34.dp).press(CircleShape, "Layout of " + kind.label.lowercase(), 0.86f) { choosing = true }.background(palette.chip, CircleShape), contentAlignment = Alignment.Center) {
-            SwapIcon(when (rows) { 0 -> R.drawable.ic_view_list; 9 -> R.drawable.ic_grid_view; else -> R.drawable.ic_view_agenda }, null, 17.dp, Quiet)
-        }
+        // The same plain white icon as the view and sort buttons of All videos; its picture is the layout it has now
+        RoundIcon(when (rows) { 0 -> R.drawable.ic_view_list; 9 -> R.drawable.ic_grid_view; else -> R.drawable.ic_view_agenda }, "Layout of " + kind.label.lowercase()) { choosing = true }
     }
 }
 
@@ -1025,25 +1023,34 @@ private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, 
 /** The choices of one setting. A tap chooses and closes; the seek bar shows what it will look like. */
 @Composable
 private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { leave ->
-    @Composable fun Row1(text: String, on: Boolean, choose: () -> Unit) = Row(
-        Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { choose(); leave() }.background(if (on) Glow.copy(alpha = 0.15f) else Color.Transparent, RoundedCornerShape(16.dp)).padding(14.dp, 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text, Modifier.weight(1f), color = if (on) AccentText else Paper, fontSize = 16.sp)
-        if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(20.dp), tint = AccentText)
+    // A choice is seen before the sheet goes: the highlight and the tick move to it, then the sheet leaves
+    val scope = rememberCoroutineScope()
+    fun chosen() { scope.launch { kotlinx.coroutines.delay(260); leave() } }
+    @Composable fun Row1(text: String, on: Boolean, choose: () -> Unit) {
+        val back by animateColorAsState(if (on) Glow.copy(alpha = 0.15f) else Color.Transparent, Motion.fade(), label = "pick")
+        Row(
+            Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { if (!on) choose(); chosen() }.background(back, RoundedCornerShape(16.dp)).padding(14.dp, 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text, Modifier.weight(1f), color = if (on) AccentText else Paper, fontSize = 16.sp)
+            AnimatedVisibility(on, enter = Motion.popIn(0.3f), exit = Motion.popOut(0.3f)) { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(20.dp), tint = AccentText) }
+        }
     }
     when (which) {
         "Theme" -> themeNames.forEachIndexed { i, n -> Row1(n, Prefs.theme == i) { Prefs.theme = i } }
-        "Accent colour" -> FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) {
-            accents.forEachIndexed { i, a ->
+        "Accent colour" -> listOf("Soft" to accents.indices.take(SOFT_ACCENTS), "Vivid" to accents.indices.drop(SOFT_ACCENTS)).forEach { (group, part) ->
+          Text(group, Modifier.padding(top = 8.dp, bottom = 2.dp), color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+          FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) {
+            part.forEach { i -> val a = accents[i]
                 val on = Prefs.accent == i
                 val ring by androidx.compose.animation.core.animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
                 Box(Modifier.size(48.dp).press(CircleShape, a.name, 0.85f) { Prefs.accent = i }.border(ring.coerceAtLeast(0.dp), Paper, CircleShape).padding(6.dp).clip(CircleShape).background(if (palette.dark) a.bright else a.deep))
             }
+          }
         }
         "Preferred audio language" -> { Row1("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }; ShowStore.soundLanguages.keys.forEach { n -> Row1(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } } }
         "Seek bar" -> seekStyles.forEachIndexed { i, n ->
-            Column(Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { Prefs.seekStyle = i; leave() }.background(if (Prefs.seekStyle == i) Glow.copy(alpha = 0.15f) else Color.Transparent, RoundedCornerShape(16.dp)).padding(14.dp, 10.dp)) {
+            Column(Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { Prefs.seekStyle = i; chosen() }.background(if (Prefs.seekStyle == i) Glow.copy(alpha = 0.15f) else Color.Transparent, RoundedCornerShape(16.dp)).padding(14.dp, 10.dp)) {
                 Text(n, color = if (Prefs.seekStyle == i) AccentText else Paper, fontSize = 16.sp)
                 Track(0.42f, false, wave = true, style = i)
             }

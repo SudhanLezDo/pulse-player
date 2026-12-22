@@ -49,7 +49,9 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Clear all on Continue watching (asks once, only unlists, `Resume.clearAll` plays the row out first). TV: hidden until Left on the first card or Right on the last card unfolds a pill (folds away after it had the focus and lost it). Phone: rubber pull at either end (`PullEffect`), a firm pull pops the pill.
 - TV settings: OK on a line with several values opens `TvChooser` with all of them.
 - Popups (`Sheet`) blur what is behind them when Frosted glass is on (API 31+ and the device allows it).
-- Opening the player: a soft fade (`R.anim.player_in`) and a cross-fade turn, on phone and TV (the TV video layer did not follow a growing window).
+- Opening the player: a zoom from 86 % with a fade (`R.anim.player_in`, 380 ms) and a cross-fade turn, on phone and TV. The engine opens only after it (`afterEntering` / `onEnterAnimationComplete`, fallback 600 ms): starting the video during the zoom made the TV drop pictures. First picture on the TV then about 1.45 s.
+- Accents: 8 soft + 14 vivid (`SOFT_ACCENTS`); new ones only at the end of the list, saved choices are indexes.
+- The in-app logo (`Brand`) draws the chosen app icon (`AppIconPreview`).
 - Phone update: a pill in the top bar with an Expressive wavy circle while it downloads; checked every 30 min.
 - TV controls leave as they come: fade with a small sink; subtitles go down only after.
 - App icon (separate from the accent): one activity-alias per choice in the manifest (`.IconClassic` … `.IconMidnight`), exactly one enabled, switched by `AppIcon.set` (new one on first). Phone and TV settings. Icons: res/drawable/ic_bg_*.xml + ic_fg_tv; TV banners: banner_*.png made by `node test-tools/banners.mjs` (hue shift of banner.png). The TV line has no left/right: each change makes the launcher redraw.
