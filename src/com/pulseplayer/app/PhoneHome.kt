@@ -123,6 +123,15 @@ fun PhoneHome(refresh: Int) {
         when { tab == Tab.SETTINGS && style > 0 -> style = 0; tab != Tab.SETTINGS && path.isNotEmpty() -> path.removeAt(path.lastIndex); else -> tab = Tab.WATCH }
     }
     LaunchedEffect(refresh) { Update.check(force = false) }
+    // Updates: checked on every return to the app; a new version opens the popup once, the pill in the bar stays as a reminder
+    val updateScope = rememberCoroutineScope()
+    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(life) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) updateScope.launch { Update.check(force = false) } }
+        life.lifecycle.addObserver(o); onDispose { life.lifecycle.removeObserver(o) }
+    }
+    LaunchedEffect(Update.available) { val u = Update.available ?: return@LaunchedEffect; if (Prefs.updateAsked != u.name) { Prefs.updateAsked = u.name; UpdateAsk.open = true } }
+    if (UpdateAsk.open) UpdateSheet { UpdateAsk.open = false }
     val places = rememberSaveableStateHolder() // each page keeps its scroll position
     val page = rememberGraphicsLayer()
     val ink = Ink
@@ -260,7 +269,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                     Field(words, "Search your videos", Modifier.fillMaxWidth().focusRequester(focus)) { words = it }
                 } else Brand(42.dp, 27.sp, Modifier.fillMaxWidth()) }
                 // A new version: one small pill in the bar, as on the TV; while it downloads, an Expressive wave fills round
-                androidx.compose.animation.AnimatedVisibility(Update.available != null && !searching, enter = Motion.popIn(0.6f), exit = Motion.popOut()) { UpdatePill { scope.launch { Update.install(ctx) } } }
+                androidx.compose.animation.AnimatedVisibility(Update.available != null && !searching, enter = Motion.popIn(0.6f), exit = Motion.popOut()) { UpdatePill { UpdateAsk.open = true } }
                 RoundIcon(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "Close search" else "Search") { searching = !searching; words = "" }
                 Box {
                     RoundIcon(R.drawable.ic_more_vert, "More") { menu = true }
@@ -811,17 +820,50 @@ fun LinkDialog(close: () -> Unit) {
 }
 
 /** The official Expressive wave, with the real progress of the download. */
+/** Whether the update popup is open; the pill and the settings line open it too. */
+private object UpdateAsk { var open by mutableStateOf(false) }
+
+/** A new version: what it brings, and the download right here, with an Expressive wave that fills up. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun UpdateSheet(close: () -> Unit) = Sheet(null, close, low = true) { leave ->
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val u = Update.available ?: run { LaunchedEffect(Unit) { leave() }; return@Sheet }
+    val p by animateFloatAsState(Update.progress, Motion.slow(), label = "download")
+    val loading = Update.progress > 0f
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        AppIconPreview(AppIcon.current(ctx), 52.dp, false)
+        Column(Modifier.padding(start = 14.dp)) {
+            Text("New version", color = Quiet, fontSize = 13.sp)
+            Text("Pulse Player ${u.name}", color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (u.notes.isNotBlank()) Text(u.notes, Modifier.padding(top = 14.dp), color = Paper.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp)
+    AnimatedVisibility(loading, enter = expandVertically(Motion.normal()) + fadeIn(), exit = shrinkVertically(Motion.quick()) + fadeOut()) {
+        Column(Modifier.padding(top = 18.dp)) {
+            androidx.compose.material3.LinearWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = Glow, trackColor = Glow.copy(alpha = 0.2f))
+            Text("${(Update.progress * 100).toInt()} %", Modifier.padding(top = 8.dp), color = Quiet, fontSize = 13.sp)
+        }
+    }
+    if (!loading && Update.status.startsWith("Allow") || Update.status.startsWith("Update failed")) Text(Update.status, Modifier.padding(top = 12.dp), color = AccentText, fontSize = 13.sp)
+    Row(Modifier.fillMaxWidth().padding(top = 20.dp), Arrangement.spacedBy(10.dp, Alignment.End)) {
+        Chip("Later", false) { leave() }
+        Chip(if (loading) "Downloading…" else "Update", true) { if (!loading) scope.launch { Update.install(ctx) } }
+    }
+}
+
 @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun UpdatePill(onClick: () -> Unit) {
     val p by animateFloatAsState(Update.progress, Motion.slow(), label = "download")
     val loading = Update.progress > 0f
-    Row(Modifier.padding(end = 4.dp).press(CircleShape, "Update to version ${Update.available?.name}", onClick = onClick).background(Glow, CircleShape).animateContentSize(Motion.normal()).padding(12.dp, 8.dp, 14.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Only a small round button with the arrow: with a word in it, it squeezed the logo and name on narrow phones. The popup says the rest.
+    Box(Modifier.padding(horizontal = 4.dp).size(38.dp).press(CircleShape, "Update to version ${Update.available?.name}", 0.86f, onClick = onClick).background(Glow, CircleShape), contentAlignment = Alignment.Center) {
         androidx.compose.animation.AnimatedContent(loading, label = "pill") { busy ->
-            if (busy) androidx.compose.material3.CircularWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(20.dp), color = OnGlow, trackColor = OnGlow.copy(alpha = 0.25f))
-            else Icon(painterResource(R.drawable.ic_arrow_downward), null, Modifier.size(18.dp), tint = OnGlow)
+            if (busy) androidx.compose.material3.CircularWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(24.dp), color = OnGlow, trackColor = OnGlow.copy(alpha = 0.25f))
+            else Icon(painterResource(R.drawable.ic_arrow_downward), null, Modifier.size(20.dp), tint = OnGlow)
         }
-        Text(if (loading) "${(Update.progress * 100).toInt()}%" else "Update", Modifier.padding(start = 6.dp), color = OnGlow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -1116,8 +1158,8 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
             Group("Library") {
                 SwitchLine("Ratings and stories from IMDb", Prefs.filmInfo) { Prefs.filmInfo = it }
                 LinkLine("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}") { openFolders() }
-                LinkLine(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { BuildConfig.VERSION_NAME }) {
-                    scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }
+                LinkLine("Check for updates", if (Update.available != null) "Version ${Update.available?.name}" else Update.status.ifEmpty { BuildConfig.VERSION_NAME }) {
+                    scope.launch { if (Update.available == null) Update.check(force = true); if (Update.available != null) UpdateAsk.open = true }
                 }
             }
         }

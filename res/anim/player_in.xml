@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The player comes in: it zooms up from 86 % while it fades in, ending softly (Material emphasized decelerate) -->
-<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:interpolator/linear_out_slow_in" android:duration="380">
-    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="260" />
-    <scale android:fromXScale="0.86" android:toXScale="1" android:fromYScale="0.86" android:toYScale="1" android:pivotX="50%" android:pivotY="50%" />
+<!-- The player comes in: a short zoom from 92 % with a quick fade, so the film can start sooner (it waits for this) -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:interpolator="@android:interpolator/linear_out_slow_in" android:duration="240">
+    <alpha android:fromAlpha="0" android:toAlpha="1" android:duration="170" />
+    <scale android:fromXScale="0.92" android:toXScale="1" android:fromYScale="0.92" android:toYScale="1" android:pivotX="50%" android:pivotY="50%" />
 </set>

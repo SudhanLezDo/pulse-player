@@ -1,7 +1,7 @@
 {
-  "versionCode": 28,
-  "versionName": "0.6.9",
+  "versionCode": 29,
+  "versionName": "0.7.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "47c1aeba84d8eeda47640fe4bec72d333fa7665b22d2e3e40f335dfe83277d44",
-  "notes": "14 new vivid accent colours (red, emerald, royal blue, hot pink and more). Smooth opening: the zoom first, then the film. The logo follows the chosen app icon. Choices in settings are seen before the popup leaves. Smoother moves between rows on the TV."
+  "sha256": "261b2c0af53914b2377449cf1ed6ba7519b8398f19d8dcd7825542f0c17e1e47",
+  "notes": "Films start faster: a shorter opening zoom, and the first picture fades in. A proper update popup on the phone: what is new, and the download right there."
 }

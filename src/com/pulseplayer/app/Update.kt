@@ -33,7 +33,7 @@ object Update {
     suspend fun check(force: Boolean) {
         val base = BuildConfig.UPDATE_BASE
         if (base.isEmpty()) { if (force) status = "Updates are not set up yet"; return }
-        if (busy || (!force && System.currentTimeMillis() - checkedAt < 30 * 60_000L)) return
+        if (busy || (!force && System.currentTimeMillis() - checkedAt < 10 * 60_000L)) return
         if (force) status = "Checking…"
         runCatching {
             withContext(Dispatchers.IO) {

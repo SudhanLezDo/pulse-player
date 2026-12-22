@@ -37,6 +37,9 @@ enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitl
 class PlayerActivity : ComponentActivity(), EngineListener {
     private lateinit var root: FrameLayout
     private lateinit var videoHost: FrameLayout
+    /** Black over the video until it is ready, then faded away: the first picture comes in softly instead of popping in. */
+    private lateinit var cover: View
+    private var covered = false
     private lateinit var compose: ComposeView
     private var engine: Engine? = null
 
@@ -145,6 +148,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         compose = ComposeView(this).apply { setContent { AppTheme { if (isTv) TvPlayer(this@PlayerActivity) else PhonePlayer(this@PlayerActivity) } } }
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         root.addView(videoHost, match, match)
+        cover = View(this).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+        root.addView(cover, match, match)
         root.addView(compose, match, match)
         setContentView(root)
         fullscreen()
@@ -214,11 +219,11 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     // ---- the opening zoom first, then the film: starting the video while the window still zooms in made the TV's graphics chip drop pictures
     private var entered = false
     private var waiting: (() -> Unit)? = null
-    private val enterFallback = Runnable { onEnterAnimationComplete() } // in case a system never reports the end
+    private val enterFallback = Runnable { onEnterAnimationComplete() } // the TV never reports the end: start right after the zoom (240 ms) anyway
     private fun afterEntering(go: () -> Unit) {
         if (entered) { go(); return }
         waiting = go
-        root.removeCallbacks(enterFallback); root.postDelayed(enterFallback, 600)
+        root.removeCallbacks(enterFallback); root.postDelayed(enterFallback, 280)
     }
     override fun onEnterAnimationComplete() {
         super.onEnterAnimationComplete()
@@ -248,6 +253,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             return
         }
         engine = e
+        cover.animate().cancel(); cover.alpha = 1f; covered = true
         if (mpv) balance?.own = { db -> engine === e && e.setBalance(db) }
         frost.follow(e, keep = turn != null)
         audioDelaySupported = e.supportsAudioDelay
@@ -271,7 +277,11 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
 
     // ---- engine events
-    override fun onPlayState() { engine?.let { playing = it.playing; buffering = it.buffering }; keepScreenOn() }
+    override fun onPlayState() {
+        engine?.let { playing = it.playing; buffering = it.buffering }
+        keepScreenOn()
+        if (covered && engine?.buffering == false) { covered = false; cover.animate().alpha(0f).setDuration(280).start() }
+    }
     /** Paused or failed: the phone may switch its screen off as usual. */
     private fun keepScreenOn() {
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON

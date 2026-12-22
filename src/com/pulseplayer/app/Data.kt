@@ -99,6 +99,7 @@ object Prefs {
     var accent by Pref("accent", 0)              // see accents in Look.kt
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
+    var updateAsked by Pref("updateAsked", "")    // the version the update popup was shown for (it asks once per version)
     var seekStyle by Pref("seekStyle", 0)        // see seekStyles in Look.kt
     var soundLanguage by Pref("soundLanguage", "Tamil") // sound track chosen first when a video has it; "" = the video's own choice
 }
