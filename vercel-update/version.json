@@ -1,7 +1,7 @@
 {
-  "versionCode": 23,
-  "versionName": "0.6.4",
+  "versionCode": 24,
+  "versionName": "0.6.5",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "3892ebd3fb317328a07eb0bbd0540de80a81ba57198f974ea92ca38519c4b64f",
-  "notes": "Balance and booster are the player's own (booster up to 500 %). Videos open already turned. Softer controls. Subtitle timing on the subtitle list. Back closes the search. Tidier settings."
+  "sha256": "2a70996fe47c6828d68203e7a15288fe6006ec67aff053e5dd73f5475d7f4b07",
+  "notes": "TV: new settings in two calm panes, and the player controls leave as gently as they come. Clear all at the end of Continue watching (phone and TV). Quieter layout buttons."
 }

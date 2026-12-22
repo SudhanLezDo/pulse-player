@@ -190,6 +190,13 @@ object Resume {
         edits++
     }
 
+    /** "Clear all" on Continue watching: every video leaves the list, but each keeps its place. */
+    fun unlistAll() {
+        val e = sp.edit()
+        recent().forEach { r -> e.putString(r.path, "${r.pos}|${r.dur}|0|${r.title}") }
+        e.apply(); edits++
+    }
+
     fun recent(): List<ResumeEntry> = sp.all
         .mapNotNull { (k, v) -> (v as? String)?.let { parse(k, it) } }
         .filter { it.time > 0 && (!it.path.startsWith("/") || File(it.path).exists()) }

@@ -326,12 +326,25 @@ private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, broad: Int
 
 @Composable
 private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) {
-    val state = rememberPagerState { recent.size }
+    // One page more than there are videos: past the last one waits "Clear all"
+    val state = rememberPagerState { recent.size + 1 }
+    var clearing by remember { mutableStateOf(false) }
+    if (clearing) ClearRecentDialog { clearing = false }
     val hold = LocalHold.current
     val broad = breadth()
     // On a tablet several cards stand side by side instead of one that fills the screen
     val card = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40).coerceAtMost(420).dp
     HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSize = androidx.compose.foundation.pager.PageSize.Fixed(card), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
+        if (i == recent.size) {
+            val away = if (broad > 1) 0f else kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).graphicsLayer { alpha = 1f - away * 0.8f; val s = 1f - away * 0.1f; scaleX = s; scaleY = s }, contentAlignment = Alignment.Center) {
+                Row(Modifier.press(CircleShape, "Clear all") { clearing = true }.background(palette.chip, CircleShape).padding(18.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(19.dp), tint = Paper)
+                    Text("Clear all", Modifier.padding(start = 8.dp), color = Paper, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            return@HorizontalPager
+        }
         val r = recent.getOrNull(i) ?: return@HorizontalPager
         val (spot, open) = rememberOpener(r.path)
         val name = remember(r.title) { VideoName.parse(r.title) }
@@ -352,6 +365,17 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
                 }
             }
         }
+    }
+}
+
+/** One short question; the places in the videos stay, only the list is emptied. Also used on TVs. */
+@Composable
+internal fun ClearRecentDialog(close: () -> Unit) = Sheet("Clear Continue watching?", close) { leave ->
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(10.dp, Alignment.End)) {
+        Box(Modifier.focusRequester(focus)) { Chip("Cancel", false) { leave() } }
+        Chip("Clear", true) { Resume.unlistAll(); leave() }
     }
 }
 
@@ -376,7 +400,11 @@ private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Un
     Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
         HeaderName(kind.label, count, 0f, "Show all " + kind.label.lowercase(), all)
         Spacer(Modifier.weight(1f))
-        RoundIcon(R.drawable.ic_tune, "Layout of " + kind.label.lowercase()) { choosing = true }
+        // Small and quiet: what the layout is, a tap changes it
+        Row(Modifier.press(CircleShape, "Layout of " + kind.label.lowercase()) { choosing = true }.padding(10.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(when (rows) { 0 -> "Swipe"; 9 -> "All"; 1 -> "1 row"; else -> "$rows rows" }, color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Icon(painterResource(R.drawable.ic_tune), null, Modifier.padding(start = 6.dp).size(15.dp), tint = Quiet)
+        }
     }
 }
 

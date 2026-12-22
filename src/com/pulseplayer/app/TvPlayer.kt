@@ -40,12 +40,15 @@ import kotlin.math.roundToInt
 fun TvPlayer(p: PlayerActivity) {
     LaunchedEffect(p.screen, p.inFront) {
         p.frost.run(p.inFront && (p.screen == Screen.PANEL || p.screen == Screen.ZOOM), 0)
+        // Going down only after the controls have left, so the line does not jump through them
+        if (p.screen == Screen.HIDDEN) kotlinx.coroutines.delay(260)
         p.liftSubtitles(when (p.screen) { Screen.CONTROLS -> 0.36f; Screen.ZOOM -> 0.2f; else -> 0f })
     }
     CompositionLocalProvider(LocalFrost provides p.frost) {
         Box(Modifier.fillMaxSize()) {
             if (longWait(p)) FilmLoader(Modifier.align(Alignment.Center), 96.dp)
-            AnimatedVisibility(p.screen == Screen.CONTROLS, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.quickFade())) { TvControls(p) }
+            // Leaving mirrors coming: a calm fade while everything sinks a little
+            AnimatedVisibility(p.screen == Screen.CONTROLS, enter = fadeIn(Motion.fade()), exit = fadeOut(androidx.compose.animation.core.tween(260)) + androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.FastOutLinearInEasing)) { it / 36 }) { TvControls(p) }
             AnimatedVisibility(p.screen == Screen.ZOOM, Modifier.align(Alignment.BottomCenter), enter = Motion.riseIn(), exit = Motion.sinkOut()) { TvZoom(p) }
             AnimatedVisibility(
                 p.screen == Screen.PANEL, Modifier.align(Alignment.CenterEnd),

@@ -45,6 +45,9 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Testing on the TV: send a key only while Pulse Player is the top activity, else it lands in the launcher.
 - The phone player turns to landscape (or portrait, from the thumbnail) in onCreate, before its first picture, so opening and turning are one movement. Controls fade with a small glide (`Motion.controlsIn`).
 - Settings: long choices are one line with the value, chosen in `PickSheet`.
+- TV settings: two panes (`TvOptions`): groups Look, Home page, Playing, Library, About on the left, the focused group's lines in a panel on the right; Right goes in, Back (or Left on a line without values) goes back. Lines with ◀ ▶ change their value with Left/Right, so test there with Down and Back only.
+- Continue watching ends with "Clear all" (phone: a last page, TV: a pill after the last card); it asks once and only unlists (`Resume.unlistAll`), places stay.
+- TV controls leave as they come: fade with a small sink; subtitles go down only after.
 - A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

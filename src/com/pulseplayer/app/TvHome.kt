@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -43,6 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -173,6 +176,8 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     LaunchedEffect(next) { if (spot.title.isNotEmpty()) kotlinx.coroutines.delay(170); spot = next } // when the row has nearly come to rest, and not for every card on a long way
     var ask by remember { mutableStateOf<String?>(null) }
     ask?.let { HideDialog(it) { ask = null } }
+    var clearing by remember { mutableStateOf(false) }
+    if (clearing) ClearRecentDialog { clearing = false }
     // The first card there is; a card that had the focus before wins
     val start = remember(d.recent.isEmpty(), d.series.isEmpty(), d.movies.isEmpty(), d.videos.isEmpty()) {
         when { d.recent.isNotEmpty() -> "r" + d.recent.first().path; d.series.isNotEmpty() -> "s" + d.series.first().title; d.movies.isNotEmpty() -> "m" + d.movies.first().path; d.videos.isNotEmpty() -> "v" + d.videos.first().path; else -> "d" + d.volumes.firstOrNull()?.path }
@@ -231,6 +236,8 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                     val v = plain(r, d)
                     TvCard("r" + r.path, remote, target, r.path, v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), r.pos.toFloat() / r.dur.coerceAtLeast(1), onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
                 }
+                // After the last card: reached only on purpose
+                item(key = "clear") { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
             }
             if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
                 TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = m, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
@@ -397,8 +404,11 @@ private fun TvDrive(id: String, remote: Remote, target: String, v: Volume, onFoc
 }
 
 @Composable
-private fun TvShowAll(onClick: () -> Unit) = Box(Modifier.padding(5.dp).height(114.dp), contentAlignment = Alignment.Center) {
-    Focusable(onClick, Modifier, CircleShape, Raised) { on -> Row(Modifier.padding(18.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { Text("Show all", color = if (on) Ink else Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(20.dp), tint = if (on) Ink else Quiet) } }
+private fun TvShowAll(onClick: () -> Unit) = TvPill("Show all", R.drawable.ic_chevron_right, onClick)
+/** A pill at the end of a row, in the middle of the cards' height. */
+@Composable
+private fun TvPill(text: String, icon: Int, onClick: () -> Unit) = Box(Modifier.padding(5.dp).height(114.dp), contentAlignment = Alignment.Center) {
+    Focusable(onClick, Modifier, CircleShape, Raised) { on -> Row(Modifier.padding(18.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) { Text(text, color = if (on) Ink else Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold); Icon(painterResource(icon), null, Modifier.padding(start = 4.dp).size(18.dp), tint = if (on) Ink else Quiet) } }
 }
 
 // ---------------------------------------------------------------- pages with many cards
@@ -617,10 +627,15 @@ private fun TvButtons() {
     }
 }
 
+/** The settings page remembers its group while a sub-page (buttons, hidden folders) is open. */
+private var settingsGroup by mutableIntStateOf(0)
+
+/**
+ * Two calm panes, like the TV's own settings: the groups on the left, the few choices of the focused group on the right.
+ * Right goes into the choices, Left (on a line without left/right values) or Back goes back to the groups.
+ */
 @Composable
 private fun TvOptions(go: (Place) -> Unit) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocusSafely() }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var link by remember { mutableStateOf(false) }
@@ -630,33 +645,79 @@ private fun TvOptions(go: (Place) -> Unit) {
     fun onOff(v: Boolean) = if (v) "On" else "Off"
     // Only for TVs that can change their rate at all
     val rates = remember { @Suppress("DEPRECATION") (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.let { s -> val m = s.mode; s.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.map { Math.round(it.refreshRate) }.distinct().size } }
-    Column(Modifier.fillMaxHeight().width(520.dp).padding(bottom = 26.dp).verticalScroll(rememberScrollState()).padding(48.dp, 30.dp, 0.dp, 10.dp), Arrangement.spacedBy(4.dp)) {
-        Text("Settings", Modifier.padding(bottom = 10.dp), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-        OptionRow("Theme", themeNames[Prefs.theme], false, Modifier.focusRequester(focus), { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { Prefs.theme = (Prefs.theme + 1) % 3 }
-        fun tint(by: Int) { Prefs.accent = (Prefs.accent + by + accents.size) % accents.size }
-        OptionRow("Accent colour", accent.name, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { tint(1) }
-        OptionRow("Frosted glass effect", onOff(Prefs.frosted), false) { Prefs.frosted = !Prefs.frosted }
-        fun rows(v: Boolean) = if (v) "Show all" else "One row"
-        OptionRow("Series on the first page", rows(Prefs.tvSeries), false, step = { Prefs.tvSeries = !Prefs.tvSeries }) { Prefs.tvSeries = !Prefs.tvSeries }
-        OptionRow("Movies on the first page", rows(Prefs.tvMovies), false, step = { Prefs.tvMovies = !Prefs.tvMovies }) { Prefs.tvMovies = !Prefs.tvMovies }
-        OptionRow("All videos on the first page", rows(Prefs.tvVideos), false, step = { Prefs.tvVideos = !Prefs.tvVideos }) { Prefs.tvVideos = !Prefs.tvVideos }
-        OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { Prefs.tvColumns = if (Prefs.tvColumns >= 6) 3 else Prefs.tvColumns + 1 }
-        OptionRow("Player buttons", TvButton.entries.count { !it.shown }.let { if (it == 0) "All shown" else "$it hidden" }, false) { go(Place.Buttons) }
-        val tongues = listOf("") + ShowStore.soundLanguages.keys
-        fun tongue(by: Int) { Prefs.soundLanguage = tongues[(tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0) + by + tongues.size) % tongues.size] }
-        OptionRow("Sound language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, step = { tongue(it) }) { tongue(1) }
-        OptionRow("Seek bar", seekStyles[Prefs.seekStyle], false, step = { Prefs.seekStyle = (Prefs.seekStyle + it + seekStyles.size) % seekStyles.size }) { Prefs.seekStyle = (Prefs.seekStyle + 1) % seekStyles.size }
-        OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { Prefs.seekStep = 10 }
-        OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
-        OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
-        if (rates > 1) OptionRow("Match the screen to the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
-        OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
-        OptionRow("Open a video link", null, false) { link = true }
-        OptionRow("Statistics", watchTime(remember { Stats.summary().total }), false) { stats = true }
-        OptionRow("Ratings and stories from IMDb", onOff(Prefs.filmInfo), false) { Prefs.filmInfo = !Prefs.filmInfo }
-        OptionRow("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}", false) { go(Place.Hidden) }
-        OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }, false) {
-            scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }
+    val groups = listOf("Look" to R.drawable.ic_light_mode, "Home page" to R.drawable.ic_grid_view, "Playing" to R.drawable.ic_play_circle, "Library" to R.drawable.ic_folder, "About" to R.drawable.ic_info)
+    val heads = remember { List(groups.size) { FocusRequester() } }
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { heads[settingsGroup].requestFocusSafely() }
+    Row(Modifier.fillMaxSize().padding(48.dp, 34.dp, 48.dp, 30.dp)) {
+        Column(Modifier.width(280.dp).fillMaxHeight()) {
+            Text("Settings", color = Paper, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Pulse Player ${BuildConfig.VERSION_NAME}", Modifier.padding(top = 2.dp, bottom = 22.dp), color = Quiet, fontSize = 13.sp)
+            groups.forEachIndexed { i, (name, icon) ->
+                val chosen = settingsGroup == i
+                Focusable({ runCatching { first.requestFocus() } }, Modifier.fillMaxWidth().padding(vertical = 3.dp).focusRequester(heads[i]).onFocusChanged { if (it.isFocused) settingsGroup = i }.focusProperties { right = first },
+                    RoundedCornerShape(16.dp), if (chosen) Raised else Color.Transparent, Paper, 1.03f) { focused ->
+                    Row(Modifier.padding(14.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = if (focused) Ink else if (chosen) AccentText else Quiet)
+                        Text(name, Modifier.padding(start = 14.dp), color = if (focused) Ink else Paper, fontSize = 16.sp, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
+        // The pane of the focused group; it glides in from the side it comes from
+        AnimatedContent(settingsGroup, Modifier.weight(1f).fillMaxHeight().padding(start = 30.dp), {
+            val down = targetState > initialState
+            (fadeIn(tween(220, 40)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { if (down) it / 14 else -it / 14 }) togetherWith fadeOut(tween(120)) using null
+        }, label = "pane") { g ->
+            Column(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)).background(Raised)
+                    .onPreviewKeyEvent { e -> if (e.key == Key.Back || e.key == Key.Escape) { if (e.type == KeyEventType.KeyUp) heads[g].requestFocus(); true } else false }
+                    .focusProperties { onExit = { if (requestedFocusDirection == FocusDirection.Left) { cancelFocusChange(); heads[g].requestFocus() } } }
+                    .verticalScroll(rememberScrollState()).padding(26.dp, 24.dp, 26.dp, 20.dp),
+                Arrangement.spacedBy(4.dp)
+            ) {
+                Text(groups[g].first, Modifier.padding(start = 14.dp, bottom = 12.dp), color = Paper, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                val f = Modifier.focusRequester(first)
+                when (g) {
+                    0 -> {
+                        OptionRow("Theme", themeNames[Prefs.theme], false, f, { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { Prefs.theme = (Prefs.theme + 1) % 3 }
+                        fun tint(by: Int) { Prefs.accent = (Prefs.accent + by + accents.size) % accents.size }
+                        OptionRow("Accent colour", accent.name, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { tint(1) }
+                        OptionRow("Seek bar", seekStyles[Prefs.seekStyle], false, step = { Prefs.seekStyle = (Prefs.seekStyle + it + seekStyles.size) % seekStyles.size }) { Prefs.seekStyle = (Prefs.seekStyle + 1) % seekStyles.size }
+                        Box(Modifier.padding(14.dp, 2.dp, 14.dp, 8.dp).widthIn(max = 420.dp)) { Track(0.42f, false, wave = true, style = Prefs.seekStyle) }
+                        OptionRow("Frosted glass effect", onOff(Prefs.frosted), false) { Prefs.frosted = !Prefs.frosted }
+                    }
+                    1 -> {
+                        fun rows(v: Boolean) = if (v) "Show all" else "One row"
+                        OptionRow("Series", rows(Prefs.tvSeries), false, f, { Prefs.tvSeries = !Prefs.tvSeries }) { Prefs.tvSeries = !Prefs.tvSeries }
+                        OptionRow("Movies", rows(Prefs.tvMovies), false, step = { Prefs.tvMovies = !Prefs.tvMovies }) { Prefs.tvMovies = !Prefs.tvMovies }
+                        OptionRow("All videos", rows(Prefs.tvVideos), false, step = { Prefs.tvVideos = !Prefs.tvVideos }) { Prefs.tvVideos = !Prefs.tvVideos }
+                        OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { Prefs.tvColumns = if (Prefs.tvColumns >= 6) 3 else Prefs.tvColumns + 1 }
+                        OptionRow("Ratings and stories from IMDb", onOff(Prefs.filmInfo), false) { Prefs.filmInfo = !Prefs.filmInfo }
+                    }
+                    2 -> {
+                        val tongues = listOf("") + ShowStore.soundLanguages.keys
+                        fun tongue(by: Int) { Prefs.soundLanguage = tongues[(tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0) + by + tongues.size) % tongues.size] }
+                        OptionRow("Sound language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, f, { tongue(it) }) { tongue(1) }
+                        OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { Prefs.seekStep = 10 }
+                        OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
+                        OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
+                        OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
+                        if (rates > 1) OptionRow("Match the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
+                        OptionRow("Player buttons", TvButton.entries.count { !it.shown }.let { if (it == 0) "All shown" else "$it hidden" }, false) { go(Place.Buttons) }
+                    }
+                    3 -> {
+                        OptionRow("Statistics", watchTime(remember { Stats.summary().total }), false, f) { stats = true }
+                        OptionRow("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}", false) { go(Place.Hidden) }
+                        OptionRow("Open a video link", null, false) { link = true }
+                    }
+                    else -> {
+                        OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }, false, f) {
+                            scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }
+                        }
+                    }
+                }
+            }
         }
     }
 }
