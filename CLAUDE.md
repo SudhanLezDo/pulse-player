@@ -52,6 +52,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Opening the player: a soft fade (`R.anim.player_in`) and a cross-fade turn, on phone and TV (the TV video layer did not follow a growing window).
 - Phone update: a pill in the top bar with an Expressive wavy circle while it downloads; checked every 30 min.
 - TV controls leave as they come: fade with a small sink; subtitles go down only after.
+- App icon (separate from the accent): one activity-alias per choice in the manifest (`.IconClassic` … `.IconMidnight`), exactly one enabled, switched by `AppIcon.set` (new one on first). Phone and TV settings. Icons: res/drawable/ic_bg_*.xml + ic_fg_tv; TV banners: banner_*.png made by `node test-tools/banners.mjs` (hue shift of banner.png). The TV line has no left/right: each change makes the launcher redraw.
 - A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

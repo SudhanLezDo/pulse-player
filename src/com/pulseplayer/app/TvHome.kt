@@ -738,6 +738,11 @@ private fun TvOptions(go: (Place) -> Unit) {
                         fun tint(by: Int) { Prefs.accent = (Prefs.accent + by + accents.size) % accents.size }
                         val swatches = accents.map { if (palette.dark) it.bright else it.deep }
                         OptionRow("Accent colour", accent.name, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { choose = TvChoice("Accent colour", accents.map { it.name }, Prefs.accent, swatches) { Prefs.accent = it } }
+                        val icon = remember(choose) { AppIcon.current(ctx) }
+                        // No left/right here: every change makes the launcher redraw its icons, so it is chosen once in the popup
+                        OptionRow("App icon", icon.name, false, dot = icon.colors[0]) {
+                            choose = TvChoice("App icon", AppIcon.all.map { it.name }, AppIcon.all.indexOf(icon), AppIcon.all.map { it.colors[0] }) { AppIcon.set(ctx, AppIcon.all[it].key) }
+                        }
                         OptionRow("Seek bar", seekStyles[Prefs.seekStyle], false, step = { Prefs.seekStyle = (Prefs.seekStyle + it + seekStyles.size) % seekStyles.size }) { choose = TvChoice("Seek bar", seekStyles, Prefs.seekStyle, seek = true) { Prefs.seekStyle = it } }
                         Box(Modifier.padding(14.dp, 2.dp, 14.dp, 8.dp).widthIn(max = 420.dp)) { Track(0.42f, false, wave = true, style = Prefs.seekStyle) }
                         OptionRow("Frosted glass effect", onOff(Prefs.frosted), false) { Prefs.frosted = !Prefs.frosted }

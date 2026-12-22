@@ -1048,10 +1048,24 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
                 Track(0.42f, false, wave = true, style = i)
             }
         }
+        "App icon" -> {
+            val ctx = LocalContext.current
+            var now by remember { mutableStateOf(AppIcon.current(ctx).key) }
+            FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(14.dp)) {
+                AppIcon.all.forEach { c ->
+                    val on = now == c.key
+                    val ring by androidx.compose.animation.core.animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
+                    Column(Modifier.press(RoundedCornerShape(20.dp), c.name, 0.9f) { if (!on) { now = c.key; AppIcon.set(ctx, c.key) } }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        AppIconPreview(c, 62.dp, false, Modifier.border(ring.coerceAtLeast(0.dp), Paper, RoundedCornerShape(19.dp)).padding(ring.coerceAtLeast(0.dp) + 2.dp))
+                        Text(c.name, Modifier.padding(top = 6.dp), color = if (on) AccentText else Quiet, fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+                    }
+                }
+            }
+        }
         "Double tap skips" -> listOf(5, 10, 15, 30).forEach { s -> Row1("$s seconds", Prefs.seekStep == s) { Prefs.seekStep = s } }
         "Video decoding" -> decodingNames.forEachIndexed { i, n -> Row1(n, Prefs.engine == i) { Prefs.engine = i } }
     }
-    if (which == "Accent colour") Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
+    if (which == "Accent colour" || which == "App icon") Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
 }
 
 @Composable
@@ -1075,6 +1089,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
             Group("Look") {
                 LinkLine("Theme", themeNames[Prefs.theme]) { pick = "Theme" }
                 LinkLine("Accent colour", accent.name) { pick = "Accent colour" }
+                LinkLine("App icon", remember(pick) { AppIcon.current(ctx).name }) { pick = "App icon" }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
                 LinkLine("Subtitle style") { openStyle() }
                 LinkLine("Player buttons") { openButtons() }

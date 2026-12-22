@@ -1,7 +1,7 @@
 {
-  "versionCode": 26,
-  "versionName": "0.6.7",
+  "versionCode": 27,
+  "versionName": "0.6.8",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "14bef8654fd43ac90cc17d30dafce5ead3f05e89d2ff97ffc4047dda45ed4235",
-  "notes": "The loading film strip shows your accent colour more clearly."
+  "sha256": "980b07d52b17db91a7d7f091df1d9782dfa8d7cf557e2bd0bb1fbb2e3fdf993c",
+  "notes": "Choose the app icon: Classic, Ocean, Forest, Berry, Violet or Midnight, on phone and TV (with a matching TV banner)."
 }
