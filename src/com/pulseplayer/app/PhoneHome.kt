@@ -59,6 +59,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.scaleOut
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -350,7 +352,10 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
     val broad = breadth()
     // On a tablet several cards stand side by side instead of one that fills the screen
     val card = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40).coerceAtMost(420).dp
-    HorizontalPager(state, Modifier.graphicsLayer { translationX = pull.offset }, overscrollEffect = pull, contentPadding = PaddingValues(horizontal = 20.dp), pageSize = androidx.compose.foundation.pager.PageSize.Fixed(card), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
+    // Like the TV: the pill comes in at the edge and the cards spring aside to make room for it
+    val room = with(androidx.compose.ui.platform.LocalDensity.current) { 132.dp.toPx() }
+    val push by animateFloatAsState(when (pull.shown) { 1 -> -room; -1 -> room; else -> 0f }, androidx.compose.animation.core.spring(0.62f, 420f), label = "push")
+    HorizontalPager(state, Modifier.graphicsLayer { translationX = pull.offset + push }, overscrollEffect = pull, contentPadding = PaddingValues(horizontal = 20.dp), pageSize = androidx.compose.foundation.pager.PageSize.Fixed(card), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
         val r = recent.getOrNull(i) ?: return@HorizontalPager
         val (spot, open) = rememberOpener(r.path)
         val name = remember(r.title) { VideoName.parse(r.title) }
@@ -372,13 +377,18 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
             }
         }
     }
-    // Springs out where the pull was; a tap asks before clearing
-    androidx.compose.animation.AnimatedVisibility(pull.shown != 0, Modifier.align(if (pull.shown > 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 26.dp),
-        enter = scaleIn(androidx.compose.animation.core.spring(0.45f, 500f), 0.4f) + fadeIn(), exit = scaleOut(Motion.quick(), 0.6f) + fadeOut(Motion.quickFade())) {
+    // At the edge the cards made room at, beside the picture (not over it); a tap asks before clearing
+    var side by remember { mutableIntStateOf(1) }
+    if (pull.shown != 0) side = pull.shown
+    Box(Modifier.fillMaxWidth().height(card * 10f / 16f)) {
+    androidx.compose.animation.AnimatedVisibility(pull.shown != 0, Modifier.align(if (side > 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 14.dp),
+        enter = slideInHorizontally(androidx.compose.animation.core.spring(0.62f, 420f)) { if (side > 0) it else -it } + fadeIn(),
+        exit = slideOutHorizontally(Motion.quick()) { if (side > 0) it else -it } + fadeOut(Motion.quickFade())) {
         Row(Modifier.press(CircleShape, "Clear all") { clearing = true }.background(Raised.copy(alpha = 0.92f), CircleShape).border(1.dp, Paper.copy(alpha = 0.12f), CircleShape).padding(16.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(18.dp), tint = Paper)
             Text("Clear all", Modifier.padding(start = 8.dp), color = Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
+    }
     }
     }
 }
@@ -393,6 +403,8 @@ private class PullEffect(private val scope: kotlinx.coroutines.CoroutineScope) :
     private var back: kotlinx.coroutines.Job? = null
     override fun applyToScroll(delta: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource, performScroll: (Offset) -> Offset): Offset {
         back?.cancel()
+        // Dragging back the other way folds the pill away again (and the cards spring back)
+        if (shown != 0 && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && kotlin.math.sign(delta.x) == shown.toFloat()) shown = 0
         // Pulled out already and moving back: first undo the pull
         if (offset != 0f && kotlin.math.sign(delta.x) != kotlin.math.sign(offset)) {
             val take = if (kotlin.math.abs(delta.x) >= kotlin.math.abs(offset)) -offset else delta.x

@@ -439,6 +439,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
             "hwdec" to "mediacodec,mediacodec-copy", "hwdec-codecs" to "all", "ao" to "audiotrack,opensles",
             "keep-open" to "yes", "idle" to "yes", "sid" to "no", "force-window" to "no", "input-default-bindings" to "no", "osc" to "no",
             "osd-level" to "0", "save-position-on-quit" to "no", "sub-fonts-dir" to Fonts.dir.path, "volume-max" to "300",
+            "audio-buffer" to "0.4", // with 0.2 the sound ran dry at the first picture on the TV and restarted (a stumble)
             "demuxer-max-bytes" to "48MiB", "demuxer-max-back-bytes" to "16MiB", // a 2 GB TV has little to spare
             "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes"
         )
@@ -610,11 +611,17 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     }
 
     /** Same picture rectangle as ExoPlayer, expressed as mpv's aspect and log2 zoom. */
+    // Set only what changes: a new aspect rebuilds the video output (a flick just after the first picture on the TV), the zoom does not
+    private var lastAspect = ""
+    private var lastZoom = Double.NaN
     override fun place(p: Picture) {
         val aspect = p.w / p.h
         val fitW = minOf(p.viewW, p.viewH * aspect)
-        mpv.setPropertyString("video-aspect-override", "%.5f".format(Locale.US, aspect))
-        mpv.setPropertyDouble("video-zoom", log2(p.w / fitW).toDouble())
+        val own = if (videoW > 0 && videoH > 0) videoW / videoH else 0f
+        val a = if (own > 0 && abs(aspect / own - 1) < 0.003f) "no" else "%.5f".format(Locale.US, aspect) // the film's own shape needs no override
+        if (a != lastAspect) { if (!(lastAspect.isEmpty() && a == "no")) mpv.setPropertyString("video-aspect-override", a); lastAspect = a }
+        val z = log2(p.w / fitW).toDouble()
+        if (lastZoom.isNaN() || abs(z - lastZoom) > 1e-4) { if (!(lastZoom.isNaN() && abs(z) < 1e-4)) mpv.setPropertyDouble("video-zoom", z); lastZoom = z }
     }
 
     override fun release() {

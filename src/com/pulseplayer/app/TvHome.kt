@@ -46,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
@@ -245,7 +246,10 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                     androidx.compose.animation.AnimatedVisibility(visible = clearLeft, enter = expandHorizontally(Motion.normal(), Alignment.Start) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
                         // Folds away only after it really had the focus: the first report, before it gets it, is "not focused"
                         var had by remember { mutableStateOf(false) }
-                        Box(Modifier.focusRequester(clearLeftFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearLeft = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
+                        // Once unfolded, the row glides so the whole pill is in view (it was half outside on the right)
+                        val seen = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                        LaunchedEffect(Unit) { kotlinx.coroutines.delay(300); runCatching { seen.bringIntoView() } }
+                        Box(Modifier.bringIntoViewRequester(seen).focusRequester(clearLeftFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearLeft = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
                     }
                 }
                 items(d.recent, key = { it.path }) { r ->
@@ -268,7 +272,10 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                     androidx.compose.animation.AnimatedVisibility(visible = clearRight, enter = expandHorizontally(Motion.normal(), Alignment.Start) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
                         // Folds away only after it really had the focus: the first report, before it gets it, is "not focused"
                         var had by remember { mutableStateOf(false) }
-                        Box(Modifier.focusRequester(clearRightFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearRight = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
+                        // Once unfolded, the row glides so the whole pill is in view (it was half outside on the right)
+                        val seen = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                        LaunchedEffect(Unit) { kotlinx.coroutines.delay(300); runCatching { seen.bringIntoView() } }
+                        Box(Modifier.bringIntoViewRequester(seen).focusRequester(clearRightFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearRight = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
                     }
                 }
             }

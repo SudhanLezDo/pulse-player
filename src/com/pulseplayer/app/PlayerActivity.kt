@@ -221,7 +221,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     private var waiting: (() -> Unit)? = null
     private val enterFallback = Runnable { onEnterAnimationComplete() } // the TV never reports the end: start right after the zoom (240 ms) anyway
     private fun afterEntering(go: () -> Unit) {
-        if (entered) { go(); return }
+        // Measured on the TV: mpv's first picture comes after the 240 ms zoom anyway, so waiting only cost time (1.15 s instead of under 1)
+        go(); return
         waiting = go
         root.removeCallbacks(enterFallback); root.postDelayed(enterFallback, 280)
     }
@@ -813,7 +814,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             val i = Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))
             // A soft fade: a card growing in portrait and then turning to landscape looked like two movements
             // Also on TVs: their video layer does not follow a growing window, so the picture flicked in at the end
-            val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, R.anim.player_in, R.anim.hold).toBundle()
+            val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, if (isTv(ctx)) R.anim.player_in else R.anim.player_fade, R.anim.hold).toBundle()
             ctx.startActivity(i, grow)
         }
     }

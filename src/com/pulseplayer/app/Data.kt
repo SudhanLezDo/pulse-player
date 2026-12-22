@@ -31,6 +31,9 @@ class App : Application() {
         // On phones the subtitle stays where it is when the controls come: just above the seek bar is free in both cases
         if (!Prefs.sp.contains("subPosition") && !isTv(this)) Prefs.subPosition = 12
         Fonts.dir = File(filesDir, "fonts")
+        // mpv's libraries (about 24 MB) load the first time its class is used; on a TV (and with Plays everything) that happened on pressing play.
+        // Loading them now, in the background, takes it out of the start of a film.
+        if (isTv(this) || Prefs.engine == 2) Thread({ runCatching { Class.forName("dev.jdtech.mpv.MPVLib") } }, "mpv-preload").apply { priority = Thread.MIN_PRIORITY }.start()
     }
 }
 
