@@ -1,7 +1,7 @@
 {
-  "versionCode": 29,
-  "versionName": "0.7.0",
+  "versionCode": 30,
+  "versionName": "0.7.1",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "261b2c0af53914b2377449cf1ed6ba7519b8398f19d8dcd7825542f0c17e1e47",
-  "notes": "Films start faster: a shorter opening zoom, and the first picture fades in. A proper update popup on the phone: what is new, and the download right there."
+  "sha256": "8099019eed356b4040f01835391b19f31fd996171fd8f127f9425a918de8b42e",
+  "notes": "Smoother opening: the phone opens straight into landscape in one movement, and the picture fades in only when it is really there (no more flicker on the TV)."
 }

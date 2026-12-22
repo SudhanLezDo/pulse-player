@@ -69,7 +69,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity android:name=".PlayerActivity" android:exported="true" android:launchMode="singleTask" android:supportsPictureInPicture="true"
+        <activity android:name=".PlayerActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Pulse.Player"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|colorMode">
             <intent-filter>

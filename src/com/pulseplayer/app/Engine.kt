@@ -50,6 +50,8 @@ interface EngineListener {
     fun onSlow(kind: String)
     /** The number under which the system knows this sound. */
     fun onSession(id: Int)
+    /** The first picture is really on the screen (not only "ready"): only now the cover over the video may go. */
+    fun onFirstPicture() {}
 }
 
 interface Engine {
@@ -145,7 +147,7 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
                 listener.onPlayState()
                 if (state == Player.STATE_ENDED) listener.onEnded()
             }
-            override fun onRenderedFirstFrame() { if (texture != null) surface.visibility = android.view.View.GONE } // the new picture is there
+            override fun onRenderedFirstFrame() { if (texture != null) surface.visibility = android.view.View.GONE; listener.onFirstPicture() } // the new picture is there
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = listener.onPlayState()
             override fun onVideoSizeChanged(v: VideoSize) {
                 if (v.width > 0) listener.onVideo(v.width * v.pixelWidthHeightRatio, v.height.toFloat(), player.videoFormat?.frameRate ?: 0f)
@@ -500,7 +502,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
     }
 
     override fun event(eventId: Int) {
-        if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) ui { mpv.setPropertyString("hr-seek", "default") } // exact again for every seek after the start
+        if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) ui { mpv.setPropertyString("hr-seek", "default"); listener.onFirstPicture() } // shown, and exact again for every seek after the start
         if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) ui {
             loaded = true
             buffering = false

@@ -134,14 +134,14 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        // Turn before the first picture: opening and turning are then one movement instead of open, wait, rotate.
-        // Most videos are wide; the thumbnail tells the others. The real size corrects it later if needed.
+        // Landscape is declared in the manifest: the system knows it before the window exists, so opening and turning are one movement.
+        // Only a video known to be tall (its thumbnail) asks for portrait here; the real size corrects it later if needed.
         // The turn is a cross-fade, not the screen spinning: the list melts into the landscape player
         window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
         if (!isTv) intent.data?.let { u ->
             val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
             val tall = Thumbs.ready(path)?.let { it.height > it.width } == true
-            requestedOrientation = if (tall) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            if (tall) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         }
         root = FrameLayout(this)
         videoHost = FrameLayout(this)
@@ -280,7 +280,15 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onPlayState() {
         engine?.let { playing = it.playing; buffering = it.buffering }
         keepScreenOn()
-        if (covered && engine?.buffering == false) { covered = false; cover.animate().alpha(0f).setDuration(280).start() }
+        if (covered && engine?.buffering == false) { root.removeCallbacks(uncover); root.postDelayed(uncover, 1500) }
+    }
+    /** The picture is really there: the black cover melts away. ("Ready" came about 0.3 s earlier on the TV: the fade went over an empty screen and the picture then popped in.) */
+    private val uncover = Runnable { onFirstPicture() } // a file that never reports a picture (sound only) still loses the cover
+    override fun onFirstPicture() {
+        root.removeCallbacks(uncover)
+        if (!covered) return
+        covered = false
+        cover.animate().alpha(0f).setDuration(320).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
     }
     /** Paused or failed: the phone may switch its screen off as usual. */
     private fun keepScreenOn() {
