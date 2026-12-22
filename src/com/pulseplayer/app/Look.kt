@@ -748,8 +748,11 @@ fun Modifier.grabHandle(key: Any?, at: () -> Float, held: (Boolean) -> Unit, mov
     return pointerInput(key) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val handle = place() * size.width
+            val start = place(); val handle = start * size.width
             if (kotlin.math.abs(down.position.x - handle) > 30.dp.toPx()) return@awaitEachGesture
+            // The handle has this touch: the screen's own swipe-to-seek must stay out. It only looks at whether the press was taken,
+            // and both moved the film in turn on every frame, so the handle shook and the picture flicked
+            down.consume()
             hold(true)
             try {
                 var sure = false
@@ -763,7 +766,7 @@ fun Modifier.grabHandle(key: Any?, at: () -> Float, held: (Boolean) -> Unit, mov
                         if (kotlin.math.abs(dy) > viewConfiguration.touchSlop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) break // scrolling
                         if (kotlin.math.abs(dx) > viewConfiguration.touchSlop / 2) sure = true
                     }
-                    if (sure) { c.consume(); go(((handle + dx) / size.width).coerceIn(0f, 1f)) }
+                    if (sure) { c.consume(); go((start + dx / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)) } // from where it was grabbed, never from a re-measured width
                 }
             } finally { hold(false) }
         }

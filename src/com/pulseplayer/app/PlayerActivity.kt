@@ -523,14 +523,14 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     fun restart() { Resume.forget(uri); engine?.seekTo(0); engine?.setPlaying(true); position = 0 }
     fun changeSpeed(v: Float) { speed = v.coerceIn(0.25f, 4f); ShowStore.speedChanged(uri, speed); engine?.setSpeed(speed) }
-    fun changeBoost(v: Int) { boost = v.coerceIn(100, LOUDEST); engine?.setBoost(boost) }
+    fun changeBoost(v: Int) { boost = v.coerceIn(100, loudest); engine?.setBoost(boost) }
 
     /** One scale: up to 100 is the device's own volume, 100 to 200 makes the sound louder than that. */
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     /** Left / right for headphones. Never on a TV. */
     val balance: Balance? by lazy { if (!isTv && Balance.possible) Balance(this) else null }
-    /** Up to 500 %: everything above 100 % is this player's own booster. */
-    val loudest = LOUDEST
+    /** Up to the limit chosen in the settings (at most 500 %): everything above 100 % is this player's own booster. */
+    val loudest get() = Prefs.boostLimit.coerceIn(100, LOUDEST)
     val volume: Int
         get() = when {
             boost > 100 -> boost
@@ -921,7 +921,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             val i = Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))
             // A soft fade: a card growing in portrait and then turning to landscape looked like two movements
             // Also on TVs: their video layer does not follow a growing window, so the picture flicked in at the end
-            val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, if (isTv(ctx)) R.anim.player_in else R.anim.player_fade, R.anim.hold).toBundle()
+            // Phones: a zoom in with a fade (the screen no longer turns by itself, so the opening needs its own movement); TVs a shorter one
+            val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, if (isTv(ctx)) R.anim.player_in else R.anim.player_grow, R.anim.hold).toBundle()
             ctx.startActivity(i, grow)
         }
     }

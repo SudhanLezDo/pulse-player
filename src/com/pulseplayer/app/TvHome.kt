@@ -778,7 +778,7 @@ private fun TvOptions(go: (Place) -> Unit) {
                         val swatches = accents.map { it.swatch ?: if (palette.dark) it.bright else it.deep }
                         OptionRow("Accent colour", accentName, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { choose = TvChoice("Accent colour", accents.map { it.name }, Prefs.accent, swatches) { Prefs.accent = it } }
                         // How colourful the accent is: Left and Right in steps, like the other values here
-                        OptionRow("Vibrancy", vibrancyName(Prefs.vivid) + "  " + Prefs.vivid, false, step = { Prefs.vivid = (Prefs.vivid + it * 10).coerceIn(0, 100) }) { Prefs.vivid = if (Prefs.vivid >= 100) 0 else (Prefs.vivid + 10).coerceAtMost(100) }
+                        if (accent.name != "Mono") OptionRow("Vibrancy", vibrancyName(Prefs.vivid) + "  " + Prefs.vivid, false, step = { Prefs.vivid = (Prefs.vivid + it * 10).coerceIn(0, 100) }) { Prefs.vivid = if (Prefs.vivid >= 100) 0 else (Prefs.vivid + 10).coerceAtMost(100) }
                         val icon = remember(choose) { AppIcon.current(ctx) }
                         // No left/right here: every change makes the launcher redraw its icons, so it is chosen once in the popup
                         OptionRow("App icon", icon.name, false, dot = icon.colors[0]) {

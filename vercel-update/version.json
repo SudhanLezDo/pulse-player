@@ -1,7 +1,7 @@
 {
-  "versionCode": 36,
-  "versionName": "0.7.7",
+  "versionCode": 37,
+  "versionName": "0.7.8",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "82dfbb1788c59f4a43d47e7a174f29c4928858e6320d99109015d21f1589dc96",
-  "notes": "Turning now follows your phone: with auto-rotate on, the film turns when you turn the phone, never by itself."
+  "sha256": "d7dcac675961248789c5ebee7945c8e6166d2028f1061a5171862f6f2e06e548",
+  "notes": "Volume boost limit in Settings (Off to 500%). The seek bar no longer shakes while dragging. Films zoom in when they open. Mono hides Vibrancy."
 }

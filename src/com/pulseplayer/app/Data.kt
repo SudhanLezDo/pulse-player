@@ -101,6 +101,7 @@ object Prefs {
     var showLeft by Pref("showLeft", true)       // time left instead of the length
     var filmInfo by Pref("filmInfo", true)      // rating, year and story from the internet
     var accent by Pref("accent", 0)              // see accents in Look.kt
+    var boostLimit by Pref("boostLimit", 500)    // the booster stops here: 100 (none) .. 500 %
     var vivid by Pref("vivid", 50)              // accent vibrancy, 0 calm .. 50 as designed .. 100 vivid
     var ownHue by Pref("ownHue", 30)            // hue in degrees of "Your own colour" (accent = OWN_ACCENT)
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark

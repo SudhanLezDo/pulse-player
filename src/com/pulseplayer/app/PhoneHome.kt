@@ -1177,6 +1177,8 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
               }
               AccentSwatch("Your own colour", androidx.compose.ui.graphics.Brush.sweepGradient(Tones.rainbow), Prefs.accent == OWN_ACCENT) { Prefs.accent = OWN_ACCENT }
           }
+          // Mono has no colour to make calmer or brighter: no Vibrancy for it
+          AnimatedVisibility(accent.name != "Mono", enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) { Column {
           // How colourful, for every colour: the whole app follows the handle as it moves, and it is saved when let go
           val v = AccentLive.vivid ?: Prefs.vivid
           Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1188,6 +1190,7 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
           // 18 dp more at the sides: the sheet is its own window, so only distance keeps Android's back gesture off the handle
           ColourSlider(v / 100f, androidx.compose.ui.graphics.Brush.horizontalGradient(ends), Glow, "Vibrancy", Modifier.padding(horizontal = 18.dp),
               move = { AccentLive.vivid = (it * 100).roundToInt() }, done = { AccentLive.vivid?.let { Prefs.vivid = it }; AccentLive.vivid = null })
+          } }
           AnimatedVisibility(Prefs.accent == OWN_ACCENT, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
               Column(Modifier.padding(top = 10.dp)) {
                   Text("Colour", color = Paper, fontSize = 16.sp)
@@ -1218,6 +1221,7 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
                 }
             }
         }
+        "Volume boost" -> listOf(100, 200, 300, 400, 500).forEach { l -> Row1(if (l == 100) "Off" else "Up to $l%", Prefs.boostLimit == l) { Prefs.boostLimit = l } }
         "Double tap skips" -> listOf(5, 10, 15, 30).forEach { s -> Row1("$s seconds", Prefs.seekStep == s) { Prefs.seekStep = s } }
         "Video decoding" -> decodingNames.forEachIndexed { i, n -> Row1(n, Prefs.engine == i) { Prefs.engine = i } }
     }
@@ -1265,6 +1269,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
                 LinkLine("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }) { pick = "Preferred audio language" }
                 LinkLine("Seek bar", seekStyles[Prefs.seekStyle]) { pick = "Seek bar" }
                 LinkLine("Double tap skips", "${Prefs.seekStep} s") { pick = "Double tap skips" }
+                LinkLine("Volume boost", if (Prefs.boostLimit <= 100) "Off" else "${Prefs.boostLimit}%") { pick = "Volume boost" }
                 LinkLine("Video decoding", decodingNames[Prefs.engine]) { pick = "Video decoding" }
             }
         }

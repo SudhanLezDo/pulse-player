@@ -70,3 +70,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Never add another FFmpeg-based library (e.g. nextlib): its `libavcodec.so` clashes with libmpv's. libmpv binaries are GPL-3.0: sharing the app publicly means sharing its source.
 - Test hardware: TCL 65Q6C (MT9653, Android 14, runs 32-bit apps only) and Vu TV (MT9632, Android 11, 32-bit, 2 GB RAM; the weaker one).
 - Build `./build-apk.sh`, release `./release.sh "<notes>"`. Signing key `pulseplayer-signing.p12` + Keychain item "PulsePlayer signing key". Never replace the key: installed apps could no longer update.
+- Volume boost limit (0.7.8): `Prefs.boostLimit` (Off = 100, 200 … 500 %), phone Settings › Playing; `PlayerActivity.loudest` follows it, `LOUDEST` (500) is only the ceiling.
+- Mono has no Vibrancy (hidden on phone and TV).
+- `grabHandle` consumes the press when it takes it: the player's swipe-to-seek only checks whether the press was taken, and both moved the film in turn (the seek bar shook and the picture flicked). Drags go from the grabbed fraction. Player times use tabular digits and a fixed least width, so the bar never resizes while dragging.
+- Phone opening: `R.anim.player_grow` (zoom from 82 % with a fade, 320 ms); `makeScaleUpAnimation` showed nothing on the emulator.

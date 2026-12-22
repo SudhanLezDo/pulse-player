@@ -343,12 +343,16 @@ private fun SubtitleFrame(p: PlayerActivity) {
 
 @Composable private fun Round(content: @Composable () -> Unit) = Box(Modifier.pane(CircleShape)) { content() }
 
-@Composable private fun Time(t: String) = Text(t, color = Color(0xE6FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+// Digits of equal width and a fixed least width: a time that got wider or narrower while dragging resized the seek bar between them,
+// so the handle shook under the finger and the picture flicked
+@Composable private fun Time(t: String) = Text(t, Modifier.widthIn(min = 46.dp), color = Color(0xE6FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+    textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
 /** Slim column that fills up; past 100 % the extra loudness is drawn in the accent colour. */
 @Composable
 private fun GaugeBar(kind: Gauge, v: Int) {
     // Volume: the lower half is the phone's own 0 to 100 %, the upper half the booster up to 500 %
-    val share = if (kind != Gauge.VOLUME) v / 100f else if (v <= 100) v / 200f else 0.5f + (v - 100) / (2f * (PlayerActivity.LOUDEST - 100))
+    val top = Prefs.boostLimit.coerceIn(100, PlayerActivity.LOUDEST)
+    val share = if (kind != Gauge.VOLUME) v / 100f else if (top <= 100) v / 100f else if (v <= 100) v / 200f else 0.5f + (v - 100) / (2f * (top - 100))
     val fill by animateFloatAsState(share, Motion.quick(), label = "gauge")
     val ink by animateColorAsState(if (v > 100) Glow else Color.White, Motion.quickFade(), label = "ink")
     Column(Modifier.pane(CircleShape).padding(horizontal = 10.dp, vertical = 14.dp).width(34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
