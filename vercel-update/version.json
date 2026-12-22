@@ -1,7 +1,7 @@
 {
-  "versionCode": 35,
-  "versionName": "0.7.6",
+  "versionCode": 36,
+  "versionName": "0.7.7",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "0dd66444d38e7344bc5b7cdd7f757aabc411788565df6b61a0d320277d878866",
-  "notes": "New accent colours: a short list of clear colours, Mono, or your own colour, with a Vibrancy slider. Films open in landscape in one smooth turn."
+  "sha256": "82dfbb1788c59f4a43d47e7a174f29c4928858e6320d99109015d21f1589dc96",
+  "notes": "Turning now follows your phone: with auto-rotate on, the film turns when you turn the phone, never by itself."
 }

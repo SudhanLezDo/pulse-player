@@ -140,15 +140,11 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         // The turn is a cross-fade, not the screen spinning: the list melts into the landscape player
         // Phones: Android's own rotate animation (the user's wish); TVs do not turn
         window.attributes = window.attributes.apply { rotationAnimation = if (isTv(this@PlayerActivity)) WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE else WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE }
+        // Turning follows the phone (the user's wish after the app's own turns gave double rotations): with auto-rotate on the app asks for
+        // nothing and the screen turns when the phone does; with it off, a wide film opens in landscape (Android turns once as it opens)
         if (!isTv) intent.data?.let { u ->
             val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
-            val tall = path in TallVideos.paths || Thumbs.ready(path)?.let { it.height > it.width } == true
-            if (tall) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            // Opened from our list the screen has already turned (open()); from elsewhere it turns right after the opening
-            // The list turned for it: landscape from the very start. Asked for later, a phone with auto-rotate off first turned back upright for the
-            // new page and then to landscape again (three turns for one tap)
-            else if (intent.getBooleanExtra(WIDE, false) || resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else window.decorView.postDelayed({ if (!isFinishing && (videoW == 0f || videoW >= videoH)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }, 230)
+            fitTo(!(path in TallVideos.paths || Thumbs.ready(path)?.let { it.height > it.width } == true))
         }
         root = FrameLayout(this)
         videoHost = FrameLayout(this)
@@ -326,8 +322,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onVideo(width: Float, height: Float, fps: Float) {
         val first = videoW == 0f
         videoW = width; videoH = height
-        if (first && !isTv) requestedOrientation = // turn to the shape of the video; the rotate button changes it
-            if (width >= height) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        if (first && !isTv) fitTo(width >= height) // the rotate button changes it
         place()
         if (Prefs.matchRefresh) matchRefresh(fps)
     }
@@ -490,7 +485,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (inPip) screen = Screen.HIDDEN
         else {
             // Full screen again: in the film's own shape, and the picture placed for the new size
-            if (videoW > 0) requestedOrientation = if (videoW >= videoH) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            if (videoW > 0) fitTo(videoW >= videoH)
             root.post { place() }
         }
     }
@@ -580,6 +575,13 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     private fun showGauge(g: Gauge, v: Int) { gauge = g to v; root.removeCallbacks(clearGauge); root.postDelayed(clearGauge, 900) }
 
+    /** Auto-rotate on: follow the phone, never turn by ourselves. Off: the shape of the video. Asks only when it changes something. */
+    private fun fitTo(wide: Boolean) {
+        if (isTv) return
+        val auto = android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+        val want = if (auto) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else if (wide) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        if (requestedOrientation != want) requestedOrientation = want
+    }
     fun rotate() {
         val wide = root.width > root.height
         requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -920,27 +922,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             // A soft fade: a card growing in portrait and then turning to landscape looked like two movements
             // Also on TVs: their video layer does not follow a growing window, so the picture flicked in at the end
             val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, if (isTv(ctx)) R.anim.player_in else R.anim.player_fade, R.anim.hold).toBundle()
-            val go = { ctx.startActivity(i, grow) }
-            // Phones: the list itself turns at the tap (Android's rotate animation), and the player opens as the turn begins,
-            // already in landscape, so no upright black page comes first. Tall videos and screens already wide open at once.
-            val act = ctx as? androidx.activity.ComponentActivity
-            val tall0 = path in TallVideos.paths || (path.startsWith("/") && Thumbs.ready(path)?.let { it.height > it.width } == true)
-            if (!tall0 && !isTv(ctx)) i.putExtra(WIDE, true)
-            if (act == null || isTv(ctx) || tall0 || act.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) { go(); return }
-            var started = false
-            val once = Runnable { if (!started) { started = true; go() } }
-            act.addOnConfigurationChangedListener(object : androidx.core.util.Consumer<android.content.res.Configuration> {
-                override fun accept(c: android.content.res.Configuration) {
-                    if (c.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE) return
-                    act.removeOnConfigurationChangedListener(this)
-                    act.window.decorView.postDelayed(once, TURN_WAIT)
-                }
-            })
-            act.window.decorView.postDelayed(once, 900) // never left waiting
-            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ctx.startActivity(i, grow)
         }
-        private const val WIDE = "wide"
-        /** How long after the list starts turning the player opens. */
-        const val TURN_WAIT = 0L
     }
 }
