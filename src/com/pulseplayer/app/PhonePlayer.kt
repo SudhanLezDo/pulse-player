@@ -490,6 +490,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     listOf(15, 30, 45, 60).forEach { m -> Chip("$m min", p.sleep == m) { p.sleepIn(m) } }
                 }
                 Choice("Play the next video automatically", Prefs.autoNext) { Prefs.autoNext = !Prefs.autoNext }
+                Choice("Background play", p.background) { p.toggleBackground() }
                 // Rarely needed, so small: the other engine plays files the first one cannot
                 Row(Modifier.padding(top = 6.dp).press(CircleShape, "Play another way") { p.switchEngine(); p.show(Screen.HIDDEN) }.padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_replay), null, Modifier.size(16.dp), tint = Color(0xB3FFFFFF)); Text("Play another way", Modifier.padding(start = 8.dp), color = Color(0xB3FFFFFF), fontSize = 13.sp)

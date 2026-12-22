@@ -13,6 +13,10 @@
 
     <!-- SoundPulse, when installed, shares its balance with the phone player -->
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application
         android:name=".App"
         android:allowBackup="true"
@@ -69,7 +73,7 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity android:name=".PlayerActivity" android:exported="true" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:supportsPictureInPicture="true"
+        <activity android:name=".PlayerActivity" android:exported="true" android:launchMode="singleTask" android:supportsPictureInPicture="true"
             android:theme="@style/Theme.Pulse.Player"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|colorMode">
             <intent-filter>
@@ -85,5 +89,7 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/files" />
         </provider>
+        <!-- Background play (per film, phones and tablets): holds the notification while the player is not on the screen -->
+        <service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

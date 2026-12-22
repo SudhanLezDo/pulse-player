@@ -101,6 +101,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             if (last > 0 && engine?.playing == true && !buffering && !scrubbing && inFront) Stats.add(uri, (now - last).coerceAtMost(1000))
             last = now
             if (++n % 20 == 0) { saveProgress(); Stats.save() }
+            if (inBackground && n % 8 == 0) { tellSession(); PlaybackService.update(this@PlayerActivity) } // the time in the notification moves on
             root.postDelayed(this, 250)
         }
     }
@@ -134,8 +135,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
-        // Landscape is declared in the manifest: the system knows it before the window exists, so opening and turning are one movement.
-        // Only a video known to be tall (its thumbnail) asks for portrait here; the real size corrects it later if needed.
+        // Phones: the player opens as the list is held, and right after the opening the screen turns with Android's rotate animation
+        // (the user wants to see it turn). A video known to be tall (its thumbnail) stays upright.
         // The turn is a cross-fade, not the screen spinning: the list melts into the landscape player
         // Phones: Android's own rotate animation (the user's wish); TVs do not turn
         window.attributes = window.attributes.apply { rotationAnimation = if (isTv(this@PlayerActivity)) WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE else WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE }
@@ -143,6 +144,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
             val tall = Thumbs.ready(path)?.let { it.height > it.width } == true
             if (tall) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else window.decorView.postDelayed({ if (!isFinishing && (videoW == 0f || videoW >= videoH)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }, 230)
         }
         root = FrameLayout(this)
         videoHost = FrameLayout(this)
@@ -163,6 +165,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The notification of background play only brings the film forward: no address, nothing to load (it used to close the player)
+        if (intent.data == null) return
         setIntent(intent)
         start(intent)
     }
@@ -191,6 +195,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     private fun load(path: String) {
         saveProgress()
+        if (path != uri && !inBackground) background = false // per film; the next episode that starts by itself in the background goes on in it
         uri = path
         ShowStore.enter(path)
         ShowStore.speed(path)?.let { speed = it }
@@ -256,6 +261,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         }
         engine = e
         cover.animate().cancel(); cover.alpha = 1f; covered = true
+        if (inBackground) e.setVideoEnabled(false)
         if (mpv) balance?.own = { db -> engine === e && e.setBalance(db) }
         frost.follow(e, keep = turn != null)
         audioDelaySupported = e.supportsAudioDelay
@@ -282,6 +288,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onPlayState() {
         engine?.let { playing = it.playing; buffering = it.buffering }
         keepScreenOn()
+        if (inBackground) { tellSession(); PlaybackService.update(this) } // pause / play from the notification shows at once
         if (covered && engine?.buffering == false) { root.removeCallbacks(uncover); root.postDelayed(uncover, 1500) }
     }
     /** The picture is really there: the black cover melts away. ("Ready" came about 0.3 s earlier on the TV: the fade went over an empty screen and the picture then popped in.) */
@@ -465,12 +472,23 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         screen = Screen.HIDDEN
         val w = videoW.coerceAtLeast(1f); val h = videoH.coerceAtLeast(1f)
         val ratio = if (w / h > 2.35f) android.util.Rational(235, 100) else if (w / h < 0.43f) android.util.Rational(43, 100) else android.util.Rational(w.toInt(), h.toInt())
-        runCatching { enterPictureInPictureMode(android.app.PictureInPictureParams.Builder().setAspectRatio(ratio).build()) }
+        // Android zooms the window from this rectangle into the corner, like YouTube, when it knows where the picture is
+        val p = picture
+        val hint = if (p != null) android.graphics.Rect(((p.viewW - p.w) / 2).toInt().coerceAtLeast(0), ((p.viewH - p.h) / 2).toInt().coerceAtLeast(0), ((p.viewW + p.w) / 2).toInt().coerceAtMost(root.width), ((p.viewH + p.h) / 2).toInt().coerceAtMost(root.height)) else null
+        val b = android.app.PictureInPictureParams.Builder().setAspectRatio(ratio)
+        if (hint != null && !hint.isEmpty) b.setSourceRectHint(hint)
+        if (android.os.Build.VERSION.SDK_INT >= 31) b.setSeamlessResizeEnabled(true)
+        runCatching { enterPictureInPictureMode(b.build()) }
     }
     override fun onPictureInPictureModeChanged(inPip: Boolean, config: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(inPip, config)
         small = inPip
         if (inPip) screen = Screen.HIDDEN
+        else {
+            // Full screen again: in the film's own shape, and the picture placed for the new size
+            if (videoW > 0) requestedOrientation = if (videoW >= videoH) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            root.post { place() }
+        }
     }
 
     // ---- actions
@@ -694,8 +712,81 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             screen == Screen.PANEL && panel == Panel.RESUME -> finish()
             screen == Screen.PANEL -> show(Screen.CONTROLS)
             screen != Screen.HIDDEN -> screen = Screen.HIDDEN
+            background && engine?.playing == true -> leaveToApp()
             else -> finish()
         }
+    }
+
+    /** Closing: a cross-fade back to the list on phones and tablets alike (a tablet spun round here); opening keeps the rotate animation. */
+    override fun finish() {
+        window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
+        super.finish()
+    }
+
+    // ---- background play (phones and tablets, per film)
+    /** Switched on in the menu for this film: leaving the player keeps the sound going, with a notification like a music player. */
+    var background by mutableStateOf(false); private set
+    private var inBackground = false
+    private val session by lazy {
+        android.media.session.MediaSession(this, "PulsePlayer").apply {
+            setCallback(object : android.media.session.MediaSession.Callback() {
+                override fun onPlay() { engine?.setPlaying(true) }
+                override fun onPause() { engine?.setPlaying(false) }
+                override fun onSkipToNext() { skip(1) }
+                override fun onSkipToPrevious() { skip(-1) }
+                override fun onFastForward() { seekBy(seekStep(0)) }
+                override fun onRewind() { seekBy(-seekStep(0)) }
+                override fun onSeekTo(pos: Long) { engine?.seekTo(pos); position = pos }
+            })
+        }
+    }
+    private val controls = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.getStringExtra("do")) { "toggle" -> togglePlay(); "back" -> seekBy(-10_000); "forward" -> seekBy(10_000) }
+        }
+    }
+    fun toggleBackground() {
+        background = !background
+        if (background && android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 3)
+        toast(if (background) "Plays on when you leave the player" else "Background play off")
+    }
+    /** Back with background play: the app's pages come forward and the player stays behind them, playing. */
+    private fun leaveToApp() {
+        val home = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        if (runCatching { startActivity(home) }.isFailure) moveTaskToBack(true)
+    }
+    /** What the notification and the lock screen show. */
+    private fun tellSession() {
+        val playing = engine?.playing == true
+        session.setMetadata(android.media.MediaMetadata.Builder()
+            .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, VideoName.parse(title).title.ifBlank { title })
+            .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, duration).build())
+        session.setPlaybackState(android.media.session.PlaybackState.Builder()
+            .setActions(android.media.session.PlaybackState.ACTION_PLAY_PAUSE or android.media.session.PlaybackState.ACTION_PLAY or android.media.session.PlaybackState.ACTION_PAUSE or android.media.session.PlaybackState.ACTION_SEEK_TO or android.media.session.PlaybackState.ACTION_FAST_FORWARD or android.media.session.PlaybackState.ACTION_REWIND or android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT)
+            .setState(if (playing) android.media.session.PlaybackState.STATE_PLAYING else android.media.session.PlaybackState.STATE_PAUSED, position, if (playing) speed else 0f).build())
+        PlaybackService.title = VideoName.parse(title).title.ifBlank { title }
+        PlaybackService.detail = listOfNotNull(episodeText(VideoName.parse(title)), if (duration > 0) "${formatTime(position)} of ${formatTime(duration)}" else null).joinToString("  ·  ")
+        PlaybackService.picture = Thumbs.ready(uri)
+        PlaybackService.playing = playing
+        PlaybackService.session = session.sessionToken
+    }
+    private fun goBackground() {
+        inBackground = true
+        engine?.setVideoEnabled(false)
+        session.isActive = true
+        tellSession()
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(controls, android.content.IntentFilter(PlaybackService.CONTROL), RECEIVER_NOT_EXPORTED)
+        else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(controls, android.content.IntentFilter(PlaybackService.CONTROL))
+        PlaybackService.start(this)
+    }
+    private fun comeBack() {
+        if (!inBackground) return
+        inBackground = false
+        runCatching { unregisterReceiver(controls) }
+        PlaybackService.stop(this)
+        session.isActive = false
+        engine?.setVideoEnabled(true)
     }
 
     // ---- remote control
@@ -777,6 +868,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     // ---- lifecycle
     override fun onStart() {
         super.onStart()
+        comeBack()
         inFront = true
         ShowStore.enter(uri)
         engine?.applySubtitleStyle()
@@ -787,6 +879,12 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onStop() {
         super.onStop()
         saveProgress(); Stats.save()
+        // Background play: the sound goes on, only the picture stops (also when the mini player is closed)
+        if (background && !isTv && !isChangingConfigurations && engine?.playing == true) {
+            inFront = false
+            goBackground()
+            return
+        }
         resumeOnReturn = engine?.playing == true
         engine?.setPlaying(false)
         inFront = false
@@ -795,6 +893,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         root.removeCallbacks(tick)
     }
     override fun onDestroy() {
+        comeBack()
+        runCatching { session.release() }
         root.removeCallbacks(tick)
         root.removeCallbacks(sleepNow)
         closeEngine()

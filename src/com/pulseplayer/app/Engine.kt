@@ -77,6 +77,8 @@ interface Engine {
     /** While on, every [seekTo] shows a frame; sound is off. */
     fun setScrubbing(on: Boolean)
     fun setSpeed(speed: Float)
+    /** Background play: the picture is not decoded while nobody sees it (saves the battery); the sound goes on. */
+    fun setVideoEnabled(on: Boolean)
     fun setBoost(percent: Int)           // 100 = normal, 200 = double
     fun setSubtitleDelay(ms: Long)
     fun setAudioDelay(ms: Long)
@@ -261,6 +263,7 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
     override val settled get() = player.playbackState == Player.STATE_READY
     override fun setScrubbing(on: Boolean) { scrubbing = on; movedAt = android.os.SystemClock.uptimeMillis(); player.setScrubbingModeEnabled(on) }
     override fun setSpeed(speed: Float) = player.setPlaybackSpeed(speed)
+    override fun setVideoEnabled(on: Boolean) { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !on).build() }
 
     override fun setBoost(percent: Int) {
         boost = percent
@@ -568,6 +571,7 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
         mpv.setPropertyBoolean("pause", on || !play)
     }
     override fun setSpeed(speed: Float) = mpv.setPropertyDouble("speed", speed.toDouble())
+    override fun setVideoEnabled(on: Boolean) = mpv.setPropertyString("vid", if (on) "auto" else "no")
     // mpv's volume is cubic, so convert a plain loudness factor
     override fun setBoost(percent: Int) = mpv.setPropertyDouble("volume", 100 * Math.cbrt(percent / 100.0))
     override fun setSubtitleDelay(ms: Long) = mpv.setPropertyDouble("sub-delay", ms / 1000.0)

@@ -516,6 +516,11 @@ internal fun SeriesMenu(s: Series, close: () -> Unit) = Sheet(null, close, low =
             Text(listOfNotNull(s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 3.dp), color = Quiet, fontSize = 13.sp)
         }
     }
+    // IMDb rating, genres and story, as in the menu of a film
+    val about = rememberFilm(s.title, s.year, true)
+    AnimatedVisibility(about != null && step == SeriesStep.MENU, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.normal()) + fadeOut(Motion.quickFade())) {
+        about?.let { FilmFacts(it, Modifier.padding(bottom = 12.dp)) }
+    }
     val fresh = fadeIn(Motion.fade()); val old = fadeOut(Motion.quickFade())
     AnimatedContent(step, transitionSpec = { fresh togetherWith old }, contentAlignment = Alignment.BottomCenter, label = "series step") { now ->
         Column(Modifier.fillMaxWidth()) {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
@@ -270,12 +271,13 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                         }, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
                 }
                 item(key = "clearRight") {
-                    androidx.compose.animation.AnimatedVisibility(visible = clearRight, enter = expandHorizontally(Motion.normal(), Alignment.Start) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
+                    // At the right end no widening: it appears at full size and the row glides to it in one movement (widening and then gliding looked laggy)
+                    androidx.compose.animation.AnimatedVisibility(visible = clearRight, enter = fadeIn(tween(220)) + scaleIn(tween(260, easing = FastOutSlowInEasing), 0.85f), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
                         // Folds away only after it really had the focus: the first report, before it gets it, is "not focused"
                         var had by remember { mutableStateOf(false) }
                         // Once unfolded, the row glides so the whole pill is in view (it was half outside on the right)
                         val seen = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                        LaunchedEffect(Unit) { kotlinx.coroutines.delay(300); runCatching { seen.bringIntoView() } }
+                        LaunchedEffect(Unit) { withFrameNanos { }; runCatching { seen.bringIntoView() } }
                         Box(Modifier.bringIntoViewRequester(seen).focusRequester(clearRightFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearRight = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
                     }
                 }
@@ -603,6 +605,7 @@ private fun TvSeriesMenu(s: Series, close: () -> Unit) = Sheet(null, close) { le
     fun change(to: Ask) { if (VideoFiles.allowed(ctx)) { wrong = null; step = to } else wrong = "Allow file access for Pulse Player in the TV's settings first." }
     Text(s.title, color = Paper, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(listOfNotNull(s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 3.dp, bottom = 12.dp), color = Quiet, fontSize = 13.sp)
+    rememberFilm(s.title, s.year, true)?.let { FilmFacts(it, Modifier.padding(bottom = 10.dp)) } // IMDb rating and story, as for a film
     wrong?.let { Text(it, Modifier.padding(bottom = 10.dp), color = AccentText, fontSize = 14.sp) }
     when (step) {
         Ask.RENAME -> {

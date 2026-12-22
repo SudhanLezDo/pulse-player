@@ -1,7 +1,7 @@
 {
-  "versionCode": 32,
-  "versionName": "0.7.3",
+  "versionCode": 33,
+  "versionName": "0.7.4",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "cf0ab753e85009038f5327a7d3d6de1f411a5092c559d9b68163aa2226d3af8e",
-  "notes": "Hold a series to play, rename or delete it (phone and TV). Export and import settings. All videos starts folded. Updates show at once that they start. Android rotate animation when a film opens."
+  "sha256": "a85707d65e447a8501cb2d78c9a4732857f34ca768c67ee8d2a78c37f8415589",
+  "notes": "Background play for a film (in the player menu), with a music-player notification. Mini player shrinks smoothly from the video and comes back in the right shape. Films rotate, then start. Hold a series for its IMDb rating and story."
 }
