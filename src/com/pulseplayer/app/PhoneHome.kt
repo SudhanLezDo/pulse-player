@@ -56,6 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -255,6 +259,8 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                     LaunchedEffect(Unit) { focus.requestFocusSafely() }
                     Field(words, "Search your videos", Modifier.fillMaxWidth().focusRequester(focus)) { words = it }
                 } else Brand(42.dp, 27.sp, Modifier.fillMaxWidth()) }
+                // A new version: one small pill in the bar, as on the TV; while it downloads, an Expressive wave fills round
+                androidx.compose.animation.AnimatedVisibility(Update.available != null && !searching, enter = Motion.popIn(0.6f), exit = Motion.popOut()) { UpdatePill { scope.launch { Update.install(ctx) } } }
                 RoundIcon(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "Close search" else "Search") { searching = !searching; words = "" }
                 Box {
                     RoundIcon(R.drawable.ic_more_vert, "More") { menu = true }
@@ -267,23 +273,18 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                 }
             }
         }
-        if (quiet) Update.available?.let { u ->
-            item(key = "update") {
-                Column(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 0.dp, 20.dp, 16.dp).arrive().fillMaxWidth().press(RoundedCornerShape(24.dp)) { scope.launch { Update.install(ctx) } }.background(Glow).padding(18.dp, 14.dp)) {
-                    Text("Update to version ${u.name}", color = OnGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(Update.status.ifEmpty { u.notes }, color = OnGlow, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    if (Update.progress > 0f) UpdateWave()
-                }
-            }
+        if (quiet && d.recent.isNotEmpty()) item(key = "continue") {
+            // Clear all: the cards slide away and fade, then everything below glides up into the space
+            val gone by animateFloatAsState(if (Resume.clearing) 1f else 0f, Motion.normal(), label = "clear")
+            Box(Modifier.animateItem(fadeInSpec = null, placementSpec = Motion.normal(), fadeOutSpec = null).arrive().graphicsLayer { alpha = 1f - gone; translationX = -gone * size.width * 0.35f; val s = 1f - gone * 0.06f; scaleX = s; scaleY = s }) { Continue(d.recent.take(8), d.byPath) }
         }
-        if (quiet && d.recent.isNotEmpty()) item { Box(Modifier.arrive()) { Continue(d.recent.take(8), d.byPath) } }
         if (quiet && d.series.isNotEmpty()) {
-            item { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }) { all(Shelf.SERIES) } }
+            item(key = "seriesHead") { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }) { all(Shelf.SERIES) } }
             if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> PosterSeries(s, Modifier.width(132.dp).arrive(i + 1), show) } } }
             else posters("s", d.series, { it.title }, columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
         }
         if (quiet && d.movies.isNotEmpty()) {
-            item { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }) { all(Shelf.MOVIES) } }
+            item(key = "moviesHead") { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }) { all(Shelf.MOVIES) } }
             if (Prefs.movieRows == 0) item { Swipe { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.width(132.dp).arrive(i + 2)) } } }
             else posters("m", d.movies, { it.path }, columns, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
         }
@@ -326,25 +327,21 @@ private fun LazyListScope.videos(list: List<VideoItem>, refresh: Int, broad: Int
 
 @Composable
 private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) {
-    // One page more than there are videos: past the last one waits "Clear all"
-    val state = rememberPagerState { recent.size + 1 }
+    val state = rememberPagerState { recent.size }
     var clearing by remember { mutableStateOf(false) }
     if (clearing) ClearRecentDialog { clearing = false }
+    // Pulling past either end stretches the row like rubber and it springs back; a firm pull brings out "Clear all" on that side
+    val scope = rememberCoroutineScope()
+    val pull = remember(scope) { PullEffect(scope) }
+    val far = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+    LaunchedEffect(pull.offset) { if (pull.offset <= -far) pull.shown = 1 else if (pull.offset >= far) pull.shown = -1 }
+    LaunchedEffect(state.currentPage) { if (state.currentPage != 0 && state.currentPage != recent.lastIndex) pull.shown = 0 }
+    Box {
     val hold = LocalHold.current
     val broad = breadth()
     // On a tablet several cards stand side by side instead of one that fills the screen
     val card = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40).coerceAtMost(420).dp
-    HorizontalPager(state, contentPadding = PaddingValues(horizontal = 20.dp), pageSize = androidx.compose.foundation.pager.PageSize.Fixed(card), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
-        if (i == recent.size) {
-            val away = if (broad > 1) 0f else kotlin.math.abs(state.currentPage - i + state.currentPageOffsetFraction).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10).graphicsLayer { alpha = 1f - away * 0.8f; val s = 1f - away * 0.1f; scaleX = s; scaleY = s }, contentAlignment = Alignment.Center) {
-                Row(Modifier.press(CircleShape, "Clear all") { clearing = true }.background(palette.chip, CircleShape).padding(18.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(19.dp), tint = Paper)
-                    Text("Clear all", Modifier.padding(start = 8.dp), color = Paper, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            return@HorizontalPager
-        }
+    HorizontalPager(state, Modifier.graphicsLayer { translationX = pull.offset }, overscrollEffect = pull, contentPadding = PaddingValues(horizontal = 20.dp), pageSize = androidx.compose.foundation.pager.PageSize.Fixed(card), pageSpacing = 12.dp, key = { recent.getOrNull(it)?.path ?: it }) { i ->
         val r = recent.getOrNull(i) ?: return@HorizontalPager
         val (spot, open) = rememberOpener(r.path)
         val name = remember(r.title) { VideoName.parse(r.title) }
@@ -366,16 +363,58 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
             }
         }
     }
+    // Springs out where the pull was; a tap asks before clearing
+    androidx.compose.animation.AnimatedVisibility(pull.shown != 0, Modifier.align(if (pull.shown > 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = 26.dp),
+        enter = scaleIn(androidx.compose.animation.core.spring(0.45f, 500f), 0.4f) + fadeIn(), exit = scaleOut(Motion.quick(), 0.6f) + fadeOut(Motion.quickFade())) {
+        Row(Modifier.press(CircleShape, "Clear all") { clearing = true }.background(Raised.copy(alpha = 0.92f), CircleShape).border(1.dp, Paper.copy(alpha = 0.12f), CircleShape).padding(16.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(18.dp), tint = Paper)
+            Text("Clear all", Modifier.padding(start = 8.dp), color = Paper, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    }
+}
+
+/**
+ * Rubber at the ends of a row: the part of a drag that cannot scroll moves the row by less and less,
+ * and on letting go it springs back. [shown]: 1 = Clear all at the end, -1 = at the start.
+ */
+private class PullEffect(private val scope: kotlinx.coroutines.CoroutineScope) : androidx.compose.foundation.OverscrollEffect {
+    var offset by mutableFloatStateOf(0f); private set
+    var shown by mutableIntStateOf(0)
+    private var back: kotlinx.coroutines.Job? = null
+    override fun applyToScroll(delta: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource, performScroll: (Offset) -> Offset): Offset {
+        back?.cancel()
+        // Pulled out already and moving back: first undo the pull
+        if (offset != 0f && kotlin.math.sign(delta.x) != kotlin.math.sign(offset)) {
+            val take = if (kotlin.math.abs(delta.x) >= kotlin.math.abs(offset)) -offset else delta.x
+            offset += take
+            return Offset(take, 0f) + performScroll(Offset(delta.x - take, delta.y))
+        }
+        val used = performScroll(delta)
+        val rest = delta.x - used.x
+        if (rest == 0f || source != androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) return used
+        offset += rest * (0.5f / (1f + kotlin.math.abs(offset) / 300f)) // the further, the stiffer
+        return Offset(delta.x, used.y)
+    }
+    override suspend fun applyToFling(velocity: Velocity, performFling: suspend (Velocity) -> Velocity) {
+        performFling(velocity)
+        relax()
+    }
+    private fun relax() {
+        if (offset == 0f) return
+        back = scope.launch { androidx.compose.animation.core.Animatable(offset).animateTo(0f, androidx.compose.animation.core.spring(0.55f, 380f)) { offset = value } }
+    }
+    override val isInProgress get() = offset != 0f
 }
 
 /** One short question; the places in the videos stay, only the list is emptied. Also used on TVs. */
 @Composable
-internal fun ClearRecentDialog(close: () -> Unit) = Sheet("Clear Continue watching?", close) { leave ->
+internal fun ClearRecentDialog(cleared: () -> Unit = {}, close: () -> Unit) = Sheet("Clear Continue watching?", close) { leave ->
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocusSafely() }
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(10.dp, Alignment.End)) {
         Box(Modifier.focusRequester(focus)) { Chip("Cancel", false) { leave() } }
-        Chip("Clear", true) { Resume.unlistAll(); leave() }
+        Chip("Clear", true) { cleared(); Resume.clearAll(); leave() }
     }
 }
 
@@ -400,10 +439,9 @@ private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Un
     Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
         HeaderName(kind.label, count, 0f, "Show all " + kind.label.lowercase(), all)
         Spacer(Modifier.weight(1f))
-        // Small and quiet: what the layout is, a tap changes it
-        Row(Modifier.press(CircleShape, "Layout of " + kind.label.lowercase()) { choosing = true }.padding(10.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(when (rows) { 0 -> "Swipe"; 9 -> "All"; 1 -> "1 row"; else -> "$rows rows" }, color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Icon(painterResource(R.drawable.ic_tune), null, Modifier.padding(start = 6.dp).size(15.dp), tint = Quiet)
+        // A small soft circle; its picture is the layout it has now (one row to swipe, a list of rows, or a grid)
+        Box(Modifier.padding(end = 10.dp).size(34.dp).press(CircleShape, "Layout of " + kind.label.lowercase(), 0.86f) { choosing = true }.background(palette.chip, CircleShape), contentAlignment = Alignment.Center) {
+            SwapIcon(when (rows) { 0 -> R.drawable.ic_view_list; 9 -> R.drawable.ic_grid_view; else -> R.drawable.ic_view_agenda }, null, 17.dp, Quiet)
         }
     }
 }
@@ -720,6 +758,12 @@ internal fun Sheet(title: String?, close: () -> Unit, low: Boolean = false, cont
         val change = rememberTransition(state, "sheet")
         val light = Motion.fade<Float>()
         val dim = change.animateFloat({ light }, label = "dim") { if (it) 0.55f else 0f }
+        // Frosted glass on: the screen behind the popup is blurred (Android 12 and later, where the device allows it), growing and going with the dim
+        val frost = Prefs.frosted && android.os.Build.VERSION.SDK_INT >= 31 && window?.windowManager?.isCrossWindowBlurEnabled == true
+        if (frost) LaunchedEffect(Unit) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            snapshotFlow { dim.value }.collect { d -> window?.attributes = window?.attributes?.apply { if (android.os.Build.VERSION.SDK_INT >= 31) blurBehindRadius = (d / 0.55f * 70).toInt().coerceIn(0, 70) } }
+        }
         // On a TV the popup opens while OK is still held. That press belongs to the card, not to the first button in here.
         var fresh by remember { mutableStateOf(false) }
         Box(
@@ -727,7 +771,7 @@ internal fun Sheet(title: String?, close: () -> Unit, low: Boolean = false, cont
                 val ok = e.nativeKeyEvent.keyCode in setOf(android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER, android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)
                 if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && e.nativeKeyEvent.repeatCount == 0) fresh = true
                 ok && !fresh
-            }.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = dim.value.coerceIn(0f, 1f)) }.pointerInput(Unit) { detectTapGestures { leave() } }.safeDrawingPadding().padding(if (low) 10.dp else 24.dp),
+            }.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = (if (frost) dim.value * 0.6f else dim.value).coerceIn(0f, 1f)) }.pointerInput(Unit) { detectTapGestures { leave() } }.safeDrawingPadding().padding(if (low) 10.dp else 24.dp),
             if (low) Alignment.BottomCenter else Alignment.Center
         ) {
             val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val away = Motion.quick<androidx.compose.ui.unit.IntOffset>()
@@ -735,7 +779,7 @@ internal fun Sheet(title: String?, close: () -> Unit, low: Boolean = false, cont
                 { it }, enter = if (low) slideInVertically(place) { it } + fadeIn(Motion.fade()) else Motion.popIn(0.85f),
                 exit = if (low) slideOutVertically(away) { it } + fadeOut(Motion.quickFade()) else Motion.popOut(0.9f)
             ) {
-                Column(Modifier.widthIn(max = if (low) 560.dp else 440.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(Raised).pointerInput(Unit) { detectTapGestures { } }.verticalScroll(rememberScrollState()).padding(22.dp)) {
+                Column(Modifier.widthIn(max = if (low) 560.dp else 440.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(if (frost) Raised.copy(alpha = 0.84f) else Raised).pointerInput(Unit) { detectTapGestures { } }.verticalScroll(rememberScrollState()).padding(22.dp)) {
                     if (title != null) Text(title, Modifier.padding(bottom = 14.dp), color = Paper, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     content(leave)
                 }
@@ -771,9 +815,16 @@ fun LinkDialog(close: () -> Unit) {
 /** The official Expressive wave, with the real progress of the download. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun UpdateWave() {
+private fun UpdatePill(onClick: () -> Unit) {
     val p by animateFloatAsState(Update.progress, Motion.slow(), label = "download")
-    androidx.compose.material3.LinearWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 10.dp), color = OnGlow, trackColor = OnGlow.copy(alpha = 0.2f))
+    val loading = Update.progress > 0f
+    Row(Modifier.padding(end = 4.dp).press(CircleShape, "Update to version ${Update.available?.name}", onClick = onClick).background(Glow, CircleShape).animateContentSize(Motion.normal()).padding(12.dp, 8.dp, 14.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.animation.AnimatedContent(loading, label = "pill") { busy ->
+            if (busy) androidx.compose.material3.CircularWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(20.dp), color = OnGlow, trackColor = OnGlow.copy(alpha = 0.25f))
+            else Icon(painterResource(R.drawable.ic_arrow_downward), null, Modifier.size(18.dp), tint = OnGlow)
+        }
+        Text(if (loading) "${(Update.progress * 100).toInt()}%" else "Update", Modifier.padding(start = 6.dp), color = OnGlow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
@@ -990,7 +1041,7 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
                 Box(Modifier.size(48.dp).press(CircleShape, a.name, 0.85f) { Prefs.accent = i }.border(ring.coerceAtLeast(0.dp), Paper, CircleShape).padding(6.dp).clip(CircleShape).background(if (palette.dark) a.bright else a.deep))
             }
         }
-        "Sound language" -> { Row1("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }; ShowStore.soundLanguages.keys.forEach { n -> Row1(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } } }
+        "Preferred audio language" -> { Row1("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }; ShowStore.soundLanguages.keys.forEach { n -> Row1(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } } }
         "Seek bar" -> seekStyles.forEachIndexed { i, n ->
             Column(Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { Prefs.seekStyle = i; leave() }.background(if (Prefs.seekStyle == i) Glow.copy(alpha = 0.15f) else Color.Transparent, RoundedCornerShape(16.dp)).padding(14.dp, 10.dp)) {
                 Text(n, color = if (Prefs.seekStyle == i) AccentText else Paper, fontSize = 16.sp)
@@ -1033,7 +1084,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
             Group("Playing") {
                 SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
                 SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
-                LinkLine("Sound language", Prefs.soundLanguage.ifEmpty { "Video's own" }) { pick = "Sound language" }
+                LinkLine("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }) { pick = "Preferred audio language" }
                 LinkLine("Seek bar", seekStyles[Prefs.seekStyle]) { pick = "Seek bar" }
                 LinkLine("Double tap skips", "${Prefs.seekStep} s") { pick = "Double tap skips" }
                 LinkLine("Video decoding", decodingNames[Prefs.engine]) { pick = "Video decoding" }

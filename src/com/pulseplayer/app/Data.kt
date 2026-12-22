@@ -191,6 +191,12 @@ object Resume {
     }
 
     /** "Clear all" on Continue watching: every video leaves the list, but each keeps its place. */
+    /** True while the Continue row plays its leaving animation; the list is emptied right after. */
+    var clearing by androidx.compose.runtime.mutableStateOf(false); private set
+    fun clearAll() {
+        clearing = true
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ unlistAll(); clearing = false }, 420)
+    }
     fun unlistAll() {
         val e = sp.edit()
         recent().forEach { r -> e.putString(r.path, "${r.pos}|${r.dur}|0|${r.title}") }

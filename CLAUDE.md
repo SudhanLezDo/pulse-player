@@ -46,7 +46,11 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - The phone player turns to landscape (or portrait, from the thumbnail) in onCreate, before its first picture, so opening and turning are one movement. Controls fade with a small glide (`Motion.controlsIn`).
 - Settings: long choices are one line with the value, chosen in `PickSheet`.
 - TV settings: two panes (`TvOptions`): groups Look, Home page, Playing, Library, About on the left, the focused group's lines in a panel on the right; Right goes in, Back (or Left on a line without values) goes back. Lines with ◀ ▶ change their value with Left/Right, so test there with Down and Back only.
-- Continue watching ends with "Clear all" (phone: a last page, TV: a pill after the last card); it asks once and only unlists (`Resume.unlistAll`), places stay.
+- Clear all on Continue watching (asks once, only unlists, `Resume.clearAll` plays the row out first). TV: hidden until Left on the first card or Right on the last card unfolds a pill (folds away after it had the focus and lost it). Phone: rubber pull at either end (`PullEffect`), a firm pull pops the pill.
+- TV settings: OK on a line with several values opens `TvChooser` with all of them.
+- Popups (`Sheet`) blur what is behind them when Frosted glass is on (API 31+ and the device allows it).
+- Opening the player: a soft fade (`R.anim.player_in`) and a cross-fade turn, on phone and TV (the TV video layer did not follow a growing window).
+- Phone update: a pill in the top bar with an Expressive wavy circle while it downloads; checked every 30 min.
 - TV controls leave as they come: fade with a small sink; subtitles go down only after.
 - A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.

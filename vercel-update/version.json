@@ -1,7 +1,7 @@
 {
-  "versionCode": 24,
-  "versionName": "0.6.5",
+  "versionCode": 25,
+  "versionName": "0.6.6",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "2a70996fe47c6828d68203e7a15288fe6006ec67aff053e5dd73f5475d7f4b07",
-  "notes": "TV: new settings in two calm panes, and the player controls leave as gently as they come. Clear all at the end of Continue watching (phone and TV). Quieter layout buttons."
+  "sha256": "3060674b111c04ccbf77b7c11df36470b6fdc48e28c9efec6be475dbca2da351",
+  "notes": "Update pill in the phone's top bar. Softer opening of videos on phone and TV. Clear all: springy pull on the phone, unfolds with left or right on the TV, and plays out when cleared. Frosted popups. TV settings choose from a popup. Preferred audio language."
 }

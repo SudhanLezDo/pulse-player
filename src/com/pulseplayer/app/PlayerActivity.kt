@@ -133,6 +133,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         }
         // Turn before the first picture: opening and turning are then one movement instead of open, wait, rotate.
         // Most videos are wide; the thumbnail tells the others. The real size corrects it later if needed.
+        // The turn is a cross-fade, not the screen spinning: the list melts into the landscape player
+        window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
         if (!isTv) intent.data?.let { u ->
             val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
             val tall = Thumbs.ready(path)?.let { it.height > it.width } == true
@@ -775,7 +777,9 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         /** [from] = where the tapped picture is on the screen: the player grows out of it. */
         fun open(ctx: Context, path: String, view: View? = null, from: android.graphics.Rect? = null) {
             val i = Intent(ctx, PlayerActivity::class.java).setData(if (path.startsWith("/")) Uri.fromFile(File(path)) else Uri.parse(path))
-            val grow = if (view != null && from != null && !from.isEmpty) android.app.ActivityOptions.makeScaleUpAnimation(view, from.left, from.top, from.width(), from.height()).toBundle() else null
+            // A soft fade: a card growing in portrait and then turning to landscape looked like two movements
+            // Also on TVs: their video layer does not follow a growing window, so the picture flicked in at the end
+            val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, R.anim.player_in, R.anim.hold).toBundle()
             ctx.startActivity(i, grow)
         }
     }

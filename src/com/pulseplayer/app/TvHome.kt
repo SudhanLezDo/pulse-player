@@ -5,6 +5,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
@@ -177,7 +179,13 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     var ask by remember { mutableStateOf<String?>(null) }
     ask?.let { HideDialog(it) { ask = null } }
     var clearing by remember { mutableStateOf(false) }
-    if (clearing) ClearRecentDialog { clearing = false }
+    if (clearing) ClearRecentDialog({ remote.last = null }) { clearing = false } // the focus then goes to the first row that is left
+    // Left on the first card of Continue watching unfolds a "Clear all" before it; leaving it folds it away again
+    var clearLeft by remember { mutableStateOf(false) }
+    val clearLeftFocus = remember { FocusRequester() }
+    // The same at the other end: Right on the last card unfolds it there
+    var clearRight by remember { mutableStateOf(false) }
+    val clearRightFocus = remember { FocusRequester() }
     // The first card there is; a card that had the focus before wins
     val start = remember(d.recent.isEmpty(), d.series.isEmpty(), d.movies.isEmpty(), d.videos.isEmpty()) {
         when { d.recent.isNotEmpty() -> "r" + d.recent.first().path; d.series.isNotEmpty() -> "s" + d.series.first().title; d.movies.isNotEmpty() -> "m" + d.movies.first().path; d.videos.isNotEmpty() -> "v" + d.videos.first().path; else -> "d" + d.volumes.firstOrNull()?.path }
@@ -231,13 +239,37 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
         val room = (maxHeight - 236.dp).coerceAtLeast(40.dp) // so that the last row can come up too
         CompositionLocalProvider(LocalRows provides rows, androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides OnlyIfHidden) {
         LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(bottom = room)) {
-            if (d.recent.isNotEmpty()) shelf("Continue watching", 0, null) {
+            if (d.recent.isNotEmpty()) shelf("Continue watching", 0, null, Resume.clearing) {
+                item(key = "clearLeft") {
+                    androidx.compose.animation.AnimatedVisibility(visible = clearLeft, enter = expandHorizontally(Motion.normal(), Alignment.Start) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
+                        // Folds away only after it really had the focus: the first report, before it gets it, is "not focused"
+                        var had by remember { mutableStateOf(false) }
+                        Box(Modifier.focusRequester(clearLeftFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearLeft = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
+                    }
+                }
                 items(d.recent, key = { it.path }) { r ->
                     val v = plain(r, d)
-                    TvCard("r" + r.path, remote, target, r.path, v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), r.pos.toFloat() / r.dur.coerceAtLeast(1), onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
+                    val lead = r == d.recent.first()
+                    val tail = r == d.recent.last()
+                    TvCard("r" + r.path, remote, target, r.path, v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), r.pos.toFloat() / r.dur.coerceAtLeast(1),
+                        modifier = Modifier.width(212.dp).onPreviewKeyEvent { e ->
+                            val left = e.key == Key.DirectionLeft && lead; val right = e.key == Key.DirectionRight && tail
+                            if (!left && !right) return@onPreviewKeyEvent false
+                            if (e.type == KeyEventType.KeyDown) scope.launch {
+                                if (left) clearLeft = true else clearRight = true
+                                withFrameNanos { }; withFrameNanos { }
+                                runCatching { (if (left) clearLeftFocus else clearRightFocus).requestFocus() }
+                            }
+                            true
+                        }, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
                 }
-                // After the last card: reached only on purpose
-                item(key = "clear") { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
+                item(key = "clearRight") {
+                    androidx.compose.animation.AnimatedVisibility(visible = clearRight, enter = expandHorizontally(Motion.normal(), Alignment.Start) + fadeIn(tween(200, 80)), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
+                        // Folds away only after it really had the focus: the first report, before it gets it, is "not focused"
+                        var had by remember { mutableStateOf(false) }
+                        Box(Modifier.focusRequester(clearRightFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearRight = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
+                    }
+                }
             }
             if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
                 TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = m, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
@@ -302,7 +334,10 @@ private fun pivot(): androidx.compose.foundation.gestures.BringIntoViewSpec {
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun LazyListScope.shelf(name: String, count: Int, all: (() -> Unit)?, content: LazyListScope.() -> Unit) = item(key = "shelf$name") {
+private fun LazyListScope.shelf(name: String, count: Int, all: (() -> Unit)?, leaving: Boolean = false, content: LazyListScope.() -> Unit) = item(key = "shelf$name") {
+    // Leaving (Clear all): the row slides away and fades; the rows below then glide up
+    val gone by animateFloatAsState(if (leaving) 1f else 0f, Motion.normal(), label = "leave")
+    Column(Modifier.animateItem(fadeInSpec = null, placementSpec = Motion.normal(), fadeOutSpec = null).graphicsLayer { alpha = 1f - gone; translationX = -gone * size.width * 0.3f }) {
     TvHead(name, count)
     CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pivot()) {
     // The cards next to the visible ones are ready before they glide in
@@ -312,17 +347,18 @@ private fun LazyListScope.shelf(name: String, count: Int, all: (() -> Unit)?, co
         if (all != null) item(key = "all") { TvShowAll(all) }
     }
     }
+    }
 }
 
 /** Everything of one kind: in one long row, or below each other when the user wants to see all of it ([whole]). */
 private fun <T : Any> LazyListScope.part(name: String, list: List<T>, key: (T) -> String, whole: Boolean, all: () -> Unit, card: @Composable (T, Modifier) -> Unit) {
     if (!whole) { shelf(name, list.size, all) { items(list, key = key) { card(it, Modifier.width(212.dp)) } }; return }
-    item(key = "head$name") { TvHead(name, list.size) }
+    item(key = "head$name") { Box(Modifier.animateItem(fadeInSpec = null, placementSpec = Motion.normal(), fadeOutSpec = null)) { TvHead(name, list.size) } }
     val n = Prefs.tvColumns
     items(list.chunked(n), key = { "$n" + key(it.first()) }) { line ->
         // The first line brings its heading along; the lines after it scroll as usual
         val first = line.first() == list.first()
-        Row((if (first) Modifier.snapRow("head$name") else Modifier).padding(horizontal = 44.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp)) {
+        Row((if (first) Modifier.snapRow("head$name") else Modifier).animateItem(fadeInSpec = null, placementSpec = Motion.normal(), fadeOutSpec = null).padding(horizontal = 44.dp, vertical = 5.dp), Arrangement.spacedBy(8.dp)) {
             line.forEach { card(it, Modifier.weight(1f)) }
             repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
         }
@@ -627,6 +663,21 @@ private fun TvButtons() {
     }
 }
 
+/** The values of one setting for [TvChooser]; [dots] are colours, [seek] shows each seek bar style. */
+private class TvChoice(val title: String, val names: List<String>, val now: Int, val dots: List<Color>? = null, val seek: Boolean = false, val pick: (Int) -> Unit)
+
+@Composable
+private fun TvChooser(c: TvChoice, close: () -> Unit) = Sheet(c.title, close) { leave ->
+    val here = remember { FocusRequester() }
+    LaunchedEffect(Unit) { here.requestFocusSafely() }
+    c.names.forEachIndexed { i, n ->
+        Column {
+            OptionRow(n, null, i == c.now, if (i == c.now) Modifier.focusRequester(here) else Modifier, dot = c.dots?.getOrNull(i)) { c.pick(i); leave() }
+            if (c.seek) Box(Modifier.padding(14.dp, 0.dp, 14.dp, 6.dp)) { Track(0.42f, false, wave = true, style = i) }
+        }
+    }
+}
+
 /** The settings page remembers its group while a sub-page (buttons, hidden folders) is open. */
 private var settingsGroup by mutableIntStateOf(0)
 
@@ -642,6 +693,9 @@ private fun TvOptions(go: (Place) -> Unit) {
     var stats by remember { mutableStateOf(false) }
     if (link) LinkDialog { link = false }
     if (stats) StatsDialog { stats = false }
+    // OK on a line with several values: all of them in a popup, the current one ticked and focused
+    var choose by remember { mutableStateOf<TvChoice?>(null) }
+    choose?.let { c -> TvChooser(c) { choose = null } }
     fun onOff(v: Boolean) = if (v) "On" else "Off"
     // Only for TVs that can change their rate at all
     val rates = remember { @Suppress("DEPRECATION") (ctx.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.let { s -> val m = s.mode; s.supportedModes.filter { it.physicalWidth == m.physicalWidth && it.physicalHeight == m.physicalHeight }.map { Math.round(it.refreshRate) }.distinct().size } }
@@ -680,29 +734,31 @@ private fun TvOptions(go: (Place) -> Unit) {
                 val f = Modifier.focusRequester(first)
                 when (g) {
                     0 -> {
-                        OptionRow("Theme", themeNames[Prefs.theme], false, f, { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { Prefs.theme = (Prefs.theme + 1) % 3 }
+                        OptionRow("Theme", themeNames[Prefs.theme], false, f, { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { choose = TvChoice("Theme", themeNames, Prefs.theme) { Prefs.theme = it } }
                         fun tint(by: Int) { Prefs.accent = (Prefs.accent + by + accents.size) % accents.size }
-                        OptionRow("Accent colour", accent.name, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { tint(1) }
-                        OptionRow("Seek bar", seekStyles[Prefs.seekStyle], false, step = { Prefs.seekStyle = (Prefs.seekStyle + it + seekStyles.size) % seekStyles.size }) { Prefs.seekStyle = (Prefs.seekStyle + 1) % seekStyles.size }
+                        val swatches = accents.map { if (palette.dark) it.bright else it.deep }
+                        OptionRow("Accent colour", accent.name, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { choose = TvChoice("Accent colour", accents.map { it.name }, Prefs.accent, swatches) { Prefs.accent = it } }
+                        OptionRow("Seek bar", seekStyles[Prefs.seekStyle], false, step = { Prefs.seekStyle = (Prefs.seekStyle + it + seekStyles.size) % seekStyles.size }) { choose = TvChoice("Seek bar", seekStyles, Prefs.seekStyle, seek = true) { Prefs.seekStyle = it } }
                         Box(Modifier.padding(14.dp, 2.dp, 14.dp, 8.dp).widthIn(max = 420.dp)) { Track(0.42f, false, wave = true, style = Prefs.seekStyle) }
                         OptionRow("Frosted glass effect", onOff(Prefs.frosted), false) { Prefs.frosted = !Prefs.frosted }
                     }
                     1 -> {
                         fun rows(v: Boolean) = if (v) "Show all" else "One row"
-                        OptionRow("Series", rows(Prefs.tvSeries), false, f, { Prefs.tvSeries = !Prefs.tvSeries }) { Prefs.tvSeries = !Prefs.tvSeries }
-                        OptionRow("Movies", rows(Prefs.tvMovies), false, step = { Prefs.tvMovies = !Prefs.tvMovies }) { Prefs.tvMovies = !Prefs.tvMovies }
-                        OptionRow("All videos", rows(Prefs.tvVideos), false, step = { Prefs.tvVideos = !Prefs.tvVideos }) { Prefs.tvVideos = !Prefs.tvVideos }
-                        OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { Prefs.tvColumns = if (Prefs.tvColumns >= 6) 3 else Prefs.tvColumns + 1 }
+                        val both = listOf("One row", "Show all")
+                        OptionRow("Series", rows(Prefs.tvSeries), false, f, { Prefs.tvSeries = !Prefs.tvSeries }) { choose = TvChoice("Series", both, if (Prefs.tvSeries) 1 else 0) { Prefs.tvSeries = it == 1 } }
+                        OptionRow("Movies", rows(Prefs.tvMovies), false, step = { Prefs.tvMovies = !Prefs.tvMovies }) { choose = TvChoice("Movies", both, if (Prefs.tvMovies) 1 else 0) { Prefs.tvMovies = it == 1 } }
+                        OptionRow("All videos", rows(Prefs.tvVideos), false, step = { Prefs.tvVideos = !Prefs.tvVideos }) { choose = TvChoice("All videos", both, if (Prefs.tvVideos) 1 else 0) { Prefs.tvVideos = it == 1 } }
+                        OptionRow("Cards in a row", "${Prefs.tvColumns}", false, step = { Prefs.tvColumns = (Prefs.tvColumns + it).coerceIn(3, 6) }) { choose = TvChoice("Cards in a row", listOf("3", "4", "5", "6"), Prefs.tvColumns - 3) { Prefs.tvColumns = it + 3 } }
                         OptionRow("Ratings and stories from IMDb", onOff(Prefs.filmInfo), false) { Prefs.filmInfo = !Prefs.filmInfo }
                     }
                     2 -> {
                         val tongues = listOf("") + ShowStore.soundLanguages.keys
                         fun tongue(by: Int) { Prefs.soundLanguage = tongues[(tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0) + by + tongues.size) % tongues.size] }
-                        OptionRow("Sound language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, f, { tongue(it) }) { tongue(1) }
-                        OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { Prefs.seekStep = 10 }
+                        OptionRow("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, f, { tongue(it) }) { choose = TvChoice("Preferred audio language", tongues.map { it.ifEmpty { "Video's own" } }, tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0)) { Prefs.soundLanguage = tongues[it] } }
+                        OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { val s = listOf(5, 10, 15, 20, 30, 45, 60); choose = TvChoice("Skip with left and right", s.map { "$it seconds" }, s.indexOf(Prefs.seekStep).coerceAtLeast(0)) { Prefs.seekStep = s[it] } }
                         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
                         OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
-                        OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { Prefs.engine = (Prefs.engine + 1) % 3 }
+                        OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { choose = TvChoice("Video decoding", decodingNames, Prefs.engine) { Prefs.engine = it } }
                         if (rates > 1) OptionRow("Match the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
                         OptionRow("Player buttons", TvButton.entries.count { !it.shown }.let { if (it == 0) "All shown" else "$it hidden" }, false) { go(Place.Buttons) }
                     }

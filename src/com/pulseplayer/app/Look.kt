@@ -593,6 +593,7 @@ fun Track(fraction: Float, active: Boolean, modifier: Modifier = Modifier, mark:
     val line = remember { androidx.compose.ui.graphics.Path() }
     Canvas(modifier.fillMaxWidth().height(34.dp)) {
         val y = center.y; val h = thick.toPx(); val g = grip.toPx(); val gap = 4.dp.toPx() + g / 2
+        if (size.width < g * 2) return@Canvas // not laid out yet, or no room: nothing to draw (an empty range would crash)
         val x = (size.width * fraction.coerceIn(0f, 1f)).coerceIn(g / 2, size.width - g / 2)
         val small = CornerRadius(2.dp.toPx())
         fun bar(from: Float, to: Float, c: Color, left: CornerRadius, right: CornerRadius) {
@@ -628,7 +629,7 @@ private fun PlainTrack(fraction: Float, active: Boolean, modifier: Modifier, sli
         drawRoundRect(colors.paper.copy(alpha = 0.26f), Offset(0f, y - h / 2), Size(size.width, h), round)
         if (slim) {
             drawRoundRect(Glow, Offset(0f, y - h / 2), Size(x.coerceAtLeast(h), h), round)
-            drawCircle(if (colors.dark) Color.White else colors.accentText, k / 2, Offset(x.coerceIn(k / 2, size.width - k / 2), y))
+            drawCircle(if (colors.dark) Color.White else colors.accentText, k / 2, Offset(x.coerceIn(k / 2, maxOf(k / 2, size.width - k / 2)), y))
         } else {
             val end = x.coerceIn(h, size.width)
             drawRoundRect(Glow, Offset(0f, y - h / 2), Size(end, h), round)
