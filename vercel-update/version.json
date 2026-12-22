@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "0.7.5",
+  "versionCode": 35,
+  "versionName": "0.7.6",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "d7b1bddef6a76a86899491e2b6b44e4ba3b5b147b15c66a626482e9fffbf98e6",
-  "notes": "Films turn to landscape the moment you tap them, with no black screen first. Tall videos open upright. The version number is shown in Settings. TV: Clear all is only at the start of Continue watching."
+  "sha256": "0dd66444d38e7344bc5b7cdd7f757aabc411788565df6b61a0d320277d878866",
+  "notes": "New accent colours: a short list of clear colours, Mono, or your own colour, with a Vibrancy slider. Films open in landscape in one smooth turn."
 }

@@ -145,7 +145,9 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             val tall = path in TallVideos.paths || Thumbs.ready(path)?.let { it.height > it.width } == true
             if (tall) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             // Opened from our list the screen has already turned (open()); from elsewhere it turns right after the opening
-            else if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            // The list turned for it: landscape from the very start. Asked for later, a phone with auto-rotate off first turned back upright for the
+            // new page and then to landscape again (three turns for one tap)
+            else if (intent.getBooleanExtra(WIDE, false) || resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else window.decorView.postDelayed({ if (!isFinishing && (videoW == 0f || videoW >= videoH)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }, 230)
         }
         root = FrameLayout(this)
@@ -922,8 +924,9 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             // Phones: the list itself turns at the tap (Android's rotate animation), and the player opens as the turn begins,
             // already in landscape, so no upright black page comes first. Tall videos and screens already wide open at once.
             val act = ctx as? androidx.activity.ComponentActivity
-            val tall = path in TallVideos.paths || (path.startsWith("/") && Thumbs.ready(path)?.let { it.height > it.width } == true)
-            if (act == null || isTv(ctx) || tall || act.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) { go(); return }
+            val tall0 = path in TallVideos.paths || (path.startsWith("/") && Thumbs.ready(path)?.let { it.height > it.width } == true)
+            if (!tall0 && !isTv(ctx)) i.putExtra(WIDE, true)
+            if (act == null || isTv(ctx) || tall0 || act.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) { go(); return }
             var started = false
             val once = Runnable { if (!started) { started = true; go() } }
             act.addOnConfigurationChangedListener(object : androidx.core.util.Consumer<android.content.res.Configuration> {
@@ -936,6 +939,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             act.window.decorView.postDelayed(once, 900) // never left waiting
             act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
+        private const val WIDE = "wide"
         /** How long after the list starts turning the player opens. */
         const val TURN_WAIT = 0L
     }

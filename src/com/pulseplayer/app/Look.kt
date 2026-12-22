@@ -1,5 +1,21 @@
 package com.pulseplayer.app
 
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.graphicsLayer
 import android.app.UiModeManager
 import android.content.Context
@@ -111,35 +127,102 @@ val Paper: Color @Composable get() = palette.paper
 val Quiet: Color @Composable get() = palette.quiet
 val AccentText: Color @Composable get() = palette.accentText
 /** The colour the app is accented with. [bright] for dark pages and over video, [deep] for text on white; [box] / [soft] are the pair behind the chosen tab. */
-class Accent(val name: String, val bright: Color, val onBright: Color, val deep: Color, val box: Color, val soft: Color)
-val accents = listOf(
-    Accent("Orange", Color(0xFFFFB877), Color(0xFF2E1700), Color(0xFF8F4B00), Color(0xFF55340F), Color(0xFFFFDCBD)),
-    Accent("Blue", Color(0xFF9CC9FF), Color(0xFF001C38), Color(0xFF0B5CAD), Color(0xFF123E68), Color(0xFFD3E5FF)),
-    Accent("Teal", Color(0xFF7FDCCB), Color(0xFF00201B), Color(0xFF006B5D), Color(0xFF0F4A42), Color(0xFFBFF3E8)),
-    Accent("Green", Color(0xFFA6DB8C), Color(0xFF0B2000), Color(0xFF356A1E), Color(0xFF2A4A1D), Color(0xFFD3F3C2)),
-    Accent("Yellow", Color(0xFFF3D36B), Color(0xFF231B00), Color(0xFF715C00), Color(0xFF4E400B), Color(0xFFFCE9A6)),
-    Accent("Red", Color(0xFFFFA79B), Color(0xFF3A0905), Color(0xFFB3261E), Color(0xFF652620), Color(0xFFFFDAD5)),
-    Accent("Pink", Color(0xFFFFADD2), Color(0xFF3A0722), Color(0xFFA2326E), Color(0xFF632A48), Color(0xFFFFD9E8)),
-    Accent("Purple", Color(0xFFCDBDFF), Color(0xFF1F0F4B), Color(0xFF6547B4), Color(0xFF41327A), Color(0xFFE7DEFF)),
-    // Vivid: strong colours (the user asked for bright red, green and more). Added after the soft ones, so saved choices keep their place.
-    Accent("Vivid red", Color(0xFFFF3B30), Color(0xFFFFFFFF), Color(0xFFC62828), Color(0xFF5C1A16), Color(0xFFFFD6D2)),
-    Accent("Crimson", Color(0xFFE5193C), Color(0xFFFFFFFF), Color(0xFFA8102B), Color(0xFF4E0E1A), Color(0xFFFFD3DA)),
-    Accent("Deep orange", Color(0xFFFF5722), Color(0xFFFFFFFF), Color(0xFFD84315), Color(0xFF5A2210), Color(0xFFFFD8CC)),
-    Accent("Amber", Color(0xFFFFB300), Color(0xFF261A00), Color(0xFFB37A00), Color(0xFF4D3700), Color(0xFFFFE7A8)),
-    Accent("Gold", Color(0xFFFFD600), Color(0xFF221D00), Color(0xFF9E8600), Color(0xFF4A3F00), Color(0xFFFFF4A8)),
-    Accent("Lime", Color(0xFFAEEA00), Color(0xFF1B2600), Color(0xFF5C7A00), Color(0xFF34420A), Color(0xFFE6F8A8)),
-    Accent("Emerald", Color(0xFF00C853), Color(0xFF00210C), Color(0xFF00873A), Color(0xFF0B3D22), Color(0xFFB9F6CA)),
-    Accent("Mint", Color(0xFF1DE9B6), Color(0xFF002118), Color(0xFF00A37A), Color(0xFF0B4436), Color(0xFFC2FBEA)),
-    Accent("Sky", Color(0xFF00B0FF), Color(0xFF001E2E), Color(0xFF0077B3), Color(0xFF0B3A55), Color(0xFFC7EEFF)),
-    Accent("Royal blue", Color(0xFF2F6BFF), Color(0xFFFFFFFF), Color(0xFF1E4FD6), Color(0xFF142A66), Color(0xFFD6E2FF)),
-    Accent("Indigo", Color(0xFF536DFE), Color(0xFFFFFFFF), Color(0xFF3949AB), Color(0xFF1E2766), Color(0xFFDCE0FF)),
-    Accent("Magenta", Color(0xFFE040FB), Color(0xFF2D0035), Color(0xFF9C1FB0), Color(0xFF4A1456), Color(0xFFF7D3FF)),
-    Accent("Hot pink", Color(0xFFFF2E93), Color(0xFFFFFFFF), Color(0xFFC2185B), Color(0xFF5A1233), Color(0xFFFFD1E6)),
-    Accent("Mono", Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFF202124), Color(0xFF3C3C3C), Color(0xFFF1F1F1))
-)
-/** The first ones are soft, the rest vivid; the phone shows them in two groups. */
-const val SOFT_ACCENTS = 8
-val accent: Accent get() = accents[Prefs.accent.coerceIn(accents.indices)]
+class Accent(val name: String, val bright: Color, val onBright: Color, val deep: Color, val box: Color, val soft: Color, val swatch: Color? = null)
+/**
+ * A short list, like CricPulse (the user found 22 soft and vivid ones too many): medium colours, made in the same tones,
+ * and Vibrancy makes any of them calmer or brighter. Saved choices are indexes: new ones only at the end.
+ */
+val accents: List<Accent> by lazy {
+    listOf("Orange" to 0xFFF57C00, "Red" to 0xFFE53935, "Pink" to 0xFFD81B60, "Purple" to 0xFF8E24AA, "Blue" to 0xFF1E88E5,
+        "Sky" to 0xFF039BE5, "Teal" to 0xFF00897B, "Green" to 0xFF43A047, "Lime" to 0xFF7CB342, "Gold" to 0xFFFFB300)
+        .map { (name, argb) -> Tones.seeded(name, Color(argb.toInt())) } +
+        Accent("Mono", Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFF202124), Color(0xFF3C3C3C), Color(0xFFF1F1F1)) // black on light pages, white on dark
+}
+/** Accents before 0.7.6 (22 of them) mapped to the nearest of the short list. */
+private val oldAccents = intArrayOf(0, 4, 6, 7, 9, 1, 2, 3, 1, 1, 0, 9, 9, 8, 7, 6, 5, 4, 4, 2, 2, 10)
+fun migrateAccent() {
+    if (Prefs.sp.getBoolean("accentShort", false)) return
+    val old = Prefs.accent
+    if (old >= 0) Prefs.accent = oldAccents.getOrElse(old) { 0 }
+    Prefs.sp.edit().putBoolean("accentShort", true).apply()
+}
+/** Prefs.accent for "Your own colour": its hue is Prefs.ownHue. */
+const val OWN_ACCENT = -1
+/** What a slider shows while it is dragged, before it is saved (the whole app follows it live). */
+object AccentLive { var vivid by mutableStateOf<Int?>(null); var hue by mutableStateOf<Int?>(null) }
+private var madeKey: Triple<Int, Int, Int>? = null; private var made: Accent? = null
+/** The chosen colour, made calmer or more vivid by Prefs.vivid (50 = as designed). */
+val accent: Accent get() {
+    val i = Prefs.accent; val v = AccentLive.vivid ?: Prefs.vivid; val h = AccentLive.hue ?: Prefs.ownHue
+    val key = Triple(i, v, if (i == OWN_ACCENT) h else 0)
+    made?.let { if (key == madeKey) return it }
+    val base = if (i == OWN_ACCENT) Tones.own(h) else accents[i.coerceIn(accents.indices)]
+    return (if (v == 50) base else Tones.vivid(base, v / 100f)).also { madeKey = key; made = it }
+}
+val accentName: String get() = if (Prefs.accent == OWN_ACCENT) "Your own colour" else accent.name
+
+/** Colours by brightness and colourfulness (OKLab), so a calmer or a more vivid accent stays exactly as bright and as readable. */
+object Tones {
+    private fun ok(l: Float, a: Float, b: Float) = Color(l, a, b, 1f, androidx.compose.ui.graphics.colorspace.ColorSpaces.Oklab)
+    private fun fits(l: Float, a: Float, b: Float): Boolean {
+        val x = (l + 0.3963378f * a + 0.2158038f * b).let { it * it * it }; val y = (l - 0.1055613f * a - 0.0638542f * b).let { it * it * it }; val z = (l - 0.0894842f * a - 1.2914855f * b).let { it * it * it }
+        return listOf(4.0767417f * x - 3.3077116f * y + 0.2309699f * z, -1.2684380f * x + 2.6097574f * y - 0.3413194f * z, -0.0041961f * x - 0.7034186f * y + 1.7076147f * z).all { it in -0.0015f..1.0015f }
+    }
+    private fun srgb(c: Color) = Color(c.convert(androidx.compose.ui.graphics.colorspace.ColorSpaces.Srgb).toArgb())
+    /** Hue [h] (radians) at brightness tone [t] (0 black … 100 white), as colourful as [c] where the screen can show it. */
+    fun tone(h: Float, c: Float, t: Int): Color {
+        val want = if (t > 8) ((t + 16f) / 116f).let { it * it * it } else t / 903.3f
+        var lo = 0f; var hi = 1f; var best = Color.Black
+        repeat(18) {
+            val l = (lo + hi) / 2; var got = 0f; var top = c
+            if (fits(l, c * kotlin.math.cos(h), c * kotlin.math.sin(h))) got = c else repeat(9) { val m = (got + top) / 2; if (fits(l, m * kotlin.math.cos(h), m * kotlin.math.sin(h))) got = m else top = m }
+            best = srgb(ok(l, got * kotlin.math.cos(h), got * kotlin.math.sin(h)))
+            if (best.luminance() < want) lo = l else hi = l
+        }
+        return best
+    }
+    /** The same colour with its colourfulness times [k], brightness kept; never past what the screen shows. */
+    fun scale(c: Color, k: Float): Color {
+        val o = c.convert(androidx.compose.ui.graphics.colorspace.ColorSpaces.Oklab); val l = o.red; val a = o.green; val b = o.blue
+        if (kotlin.math.hypot(a, b) < 0.01f) return c // white, black and grey stay
+        var lo = 0f; var hi = k
+        if (fits(l, a * k, b * k)) lo = k else repeat(12) { val m = (lo + hi) / 2; if (fits(l, a * m, b * m)) lo = m else hi = m }
+        return srgb(ok(l, a * lo, b * lo))
+    }
+    /** [v] 0 calm … 0.5 as designed … 1 vivid. */
+    fun vivid(a: Accent, v: Float): Accent { val k = 0.35f + v * 1.3f; return Accent(a.name, scale(a.bright, k), a.onBright, scale(a.deep, k), scale(a.box, k), scale(a.soft, k), a.swatch?.let { scale(it, k) }) }
+    /** The hue bar: 13 steps round the wheel, in the bright tone. */
+    val rainbow by lazy { List(13) { hueColour(it * 30) } }
+    fun hueColour(degrees: Int) = tone((degrees * Math.PI / 180).toFloat(), 0.16f, 72)
+    /** A ready-made accent from one colour: its hue in the same tones as "Your own colour", a little more or less colourful as the colour is. */
+    fun seeded(name: String, seed: Color): Accent {
+        val o = seed.convert(androidx.compose.ui.graphics.colorspace.ColorSpaces.Oklab); val h = kotlin.math.atan2(o.blue, o.green)
+        val c = kotlin.math.hypot(o.green, o.blue).coerceIn(0.12f, 0.17f)
+        return Accent(name, tone(h, c, 78), tone(h, c * 0.4f, 12), tone(h, c, 40), tone(h, c * 0.5f, 24), tone(h, c * 0.3f, 90), seed) // the swatch shows the colour itself
+    }
+    /** "Your own colour" at [degrees] round the colour wheel, in the same tones as the ready-made ones. */
+    fun own(degrees: Int): Accent {
+        val h = (degrees * Math.PI / 180).toFloat()
+        return Accent("Your own colour", tone(h, 0.16f, 78), tone(h, 0.06f, 12), tone(h, 0.16f, 40), tone(h, 0.08f, 24), tone(h, 0.05f, 90))
+    }
+}
+
+/**
+ * A slider whose track is a colour bar. Like every slider here it moves only when its handle is grabbed
+ * (grabHandle), and Android's back gesture is kept off it, so a drag at the edge does not close the sheet.
+ */
+@Composable
+fun ColourSlider(value: Float, bar: androidx.compose.ui.graphics.Brush, knob: Color, name: String, modifier: Modifier = Modifier, move: (Float) -> Unit, done: () -> Unit) {
+    var held by remember { mutableStateOf(false) }
+    val grow by androidx.compose.animation.core.animateFloatAsState(if (held) 1.15f else 1f, Motion.quick(), label = "grab")
+    BoxWithConstraints(modifier.fillMaxWidth().height(40.dp).systemGestureExclusion().semantics { contentDescription = name }
+        .grabHandle(Unit, { value }, { held = it; if (!it) done() }, move), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().height(14.dp).background(bar, CircleShape))
+        val x = (maxWidth - 28.dp) * value.coerceIn(0f, 1f)
+        Box(Modifier.offset(x = x).size(28.dp).graphicsLayer { scaleX = grow; scaleY = grow }.background(Color.White, CircleShape).padding(4.dp).background(knob, CircleShape))
+    }
+}
+
 val Glow: Color get() = accent.bright
 val OnGlow: Color get() = accent.onBright
 

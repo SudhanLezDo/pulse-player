@@ -1,5 +1,6 @@
 package com.pulseplayer.app
 
+import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
@@ -1164,14 +1165,36 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
     }
     when (which) {
         "Theme" -> themeNames.forEachIndexed { i, n -> Row1(n, Prefs.theme == i) { Prefs.theme = i } }
-        "Accent colour" -> listOf("Soft" to accents.indices.take(SOFT_ACCENTS), "Vivid" to accents.indices.drop(SOFT_ACCENTS)).forEach { (group, part) ->
-          Text(group, Modifier.padding(top = 8.dp, bottom = 2.dp), color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        "Accent colour" -> {
+          val dark = palette.dark
+          fun shown(a: Accent) = a.swatch ?: if (dark) a.bright else a.deep
           FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) {
-            part.forEach { i -> val a = accents[i]
-                val on = Prefs.accent == i
-                val ring by androidx.compose.animation.core.animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
-                Box(Modifier.size(48.dp).press(CircleShape, a.name, 0.85f) { Prefs.accent = i }.border(ring.coerceAtLeast(0.dp), Paper, CircleShape).padding(6.dp).clip(CircleShape).background(if (palette.dark) a.bright else a.deep))
-            }
+              accents.forEachIndexed { i, a ->
+                  // Mono shows both its faces (black on light pages, white on dark), so it is never a plain dot that blends in
+                  val fill = if (a.name == "Mono") androidx.compose.ui.graphics.Brush.linearGradient(0.5f to Color.Black, 0.5f to Color.White) else androidx.compose.ui.graphics.SolidColor(shown(a))
+                  // A pick applies at once and the sheet stays open, so Vibrancy below can tune it; Done closes it
+                  AccentSwatch(a.name, fill, Prefs.accent == i, ring = a.name == "Mono") { Prefs.accent = i }
+              }
+              AccentSwatch("Your own colour", androidx.compose.ui.graphics.Brush.sweepGradient(Tones.rainbow), Prefs.accent == OWN_ACCENT) { Prefs.accent = OWN_ACCENT }
+          }
+          // How colourful, for every colour: the whole app follows the handle as it moves, and it is saved when let go
+          val v = AccentLive.vivid ?: Prefs.vivid
+          Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+              Text("Vibrancy", Modifier.weight(1f), color = Paper, fontSize = 16.sp)
+              Text(vibrancyName(v), color = Quiet, fontSize = 14.sp)
+          }
+          val base = if (Prefs.accent == OWN_ACCENT) Tones.own(AccentLive.hue ?: Prefs.ownHue) else accents[Prefs.accent.coerceIn(accents.indices)]
+          val ends = remember(base, dark) { listOf(shown(Tones.vivid(base, 0f)), shown(base), shown(Tones.vivid(base, 1f))) }
+          // 18 dp more at the sides: the sheet is its own window, so only distance keeps Android's back gesture off the handle
+          ColourSlider(v / 100f, androidx.compose.ui.graphics.Brush.horizontalGradient(ends), Glow, "Vibrancy", Modifier.padding(horizontal = 18.dp),
+              move = { AccentLive.vivid = (it * 100).roundToInt() }, done = { AccentLive.vivid?.let { Prefs.vivid = it }; AccentLive.vivid = null })
+          AnimatedVisibility(Prefs.accent == OWN_ACCENT, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
+              Column(Modifier.padding(top = 10.dp)) {
+                  Text("Colour", color = Paper, fontSize = 16.sp)
+                  val h = AccentLive.hue ?: Prefs.ownHue
+                  ColourSlider(h / 359f, androidx.compose.ui.graphics.Brush.horizontalGradient(Tones.rainbow), Tones.hueColour(h), "Colour", Modifier.padding(horizontal = 18.dp),
+                      move = { AccentLive.hue = (it * 359).roundToInt() }, done = { AccentLive.hue?.let { Prefs.ownHue = it }; AccentLive.hue = null })
+              }
           }
         }
         "Preferred audio language" -> { Row1("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }; ShowStore.soundLanguages.keys.forEach { n -> Row1(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } } }
@@ -1228,7 +1251,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Look") {
                 LinkLine("Theme", themeNames[Prefs.theme]) { pick = "Theme" }
-                LinkLine("Accent colour", accent.name) { pick = "Accent colour" }
+                LinkLine("Accent colour", accentName) { pick = "Accent colour" }
                 LinkLine("App icon", remember(pick) { AppIcon.current(ctx).name }) { pick = "App icon" }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
                 LinkLine("Subtitle style") { openStyle() }
@@ -1315,3 +1338,16 @@ private fun StylePage(back: () -> Unit) {
 private fun SubtitleSample(changes: Int) = AndroidView({ c ->
     androidx.media3.ui.SubtitleView(c).apply { setCues(listOf(androidx.media3.common.text.Cue.Builder().setText("This is how your\nsubtitles will look").build())) }
 }, Modifier.fillMaxSize()) { v -> if (changes >= 0) styleSubtitles(v) }
+
+/** A colour to choose: round, and a rounded square with a tick once chosen. */
+@Composable
+private fun AccentSwatch(name: String, fill: androidx.compose.ui.graphics.Brush, on: Boolean, ring: Boolean = false, pick: () -> Unit) {
+    val corner by androidx.compose.animation.core.animateDpAsState(if (on) 14.dp else 24.dp, Motion.quick(), label = "corner")
+    val shape = RoundedCornerShape(corner.coerceIn(4.dp, 24.dp))
+    Box(Modifier.size(48.dp).press(shape, name, 0.85f, onClick = pick).clip(shape).background(fill).then(if (ring) Modifier.border(1.dp, Quiet, shape) else Modifier), contentAlignment = Alignment.Center) {
+        AnimatedVisibility(on, enter = Motion.popIn(0.3f), exit = Motion.popOut(0.3f)) {
+            Box(Modifier.size(26.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = Color.White) }
+        }
+    }
+}
+fun vibrancyName(v: Int) = if (v < 35) "Calm" else if (v > 65) "Vivid" else "Balanced"
