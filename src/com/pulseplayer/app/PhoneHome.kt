@@ -1223,7 +1223,8 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         if (uri != null) { val wrong = SettingsBackup.import(ctx, uri); if (wrong == null) SettingsBackup.restart(ctx) else backupNote = wrong }
     }
     Page(narrow = true) {
-        item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 4.dp)) }
+        item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 0.dp)) }
+        item { Text("Pulse Player ${BuildConfig.VERSION_NAME}", Modifier.padding(20.dp, 0.dp, 20.dp, 4.dp), color = Quiet, fontSize = 13.sp) }
         item {
             Group("Look") {
                 LinkLine("Theme", themeNames[Prefs.theme]) { pick = "Theme" }
@@ -1250,7 +1251,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
                 LinkLine("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}") { openFolders() }
                 LinkLine("Export settings", backupNote) { runCatching { saveTo.launch("Pulse Player settings.json") } }
                 LinkLine("Import settings") { runCatching { openFrom.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) } }
-                LinkLine("Check for updates", if (Update.available != null) "Version ${Update.available?.name}" else Update.status.ifEmpty { BuildConfig.VERSION_NAME }) {
+                LinkLine("Check for updates", if (Update.available != null) "Version ${Update.available?.name}" else Update.withVersion()) {
                     scope.launch { if (Update.available == null) Update.check(force = true); if (Update.available != null) UpdateAsk.open = true }
                 }
             }

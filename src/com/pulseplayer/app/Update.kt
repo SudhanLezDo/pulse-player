@@ -16,6 +16,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+/** This version, with what the last check said after it ("0.7.5  ·  Up to date"): the version must always be readable. */
+fun Update.withVersion() = listOf("Version ${BuildConfig.VERSION_NAME}", status).filter { it.isNotEmpty() }.joinToString("  ·  ")
+
 /** In-app update: version.json next to the APK on the update site says what the newest version is. */
 object Update {
     data class Info(val code: Int, val name: String, val notes: String, val apkUrl: String, val sha256: String)

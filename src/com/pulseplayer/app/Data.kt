@@ -424,13 +424,17 @@ object Library {
         @Suppress("DEPRECATION") val data = MediaStore.Video.Media.DATA
         ctx.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(data, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT, MediaStore.Video.Media.DATE_ADDED),
+            arrayOf(data, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.WIDTH, MediaStore.Video.Media.HEIGHT, MediaStore.Video.Media.DATE_ADDED, if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.ORIENTATION else MediaStore.Video.Media.DATE_ADDED),
             null, null, MediaStore.Video.Media.DATE_ADDED + " DESC"
         )?.use { c ->
             while (c.moveToNext()) {
                 val path = c.getString(0) ?: continue
                 val name = VideoName.parse(File(path).nameWithoutExtension, folderName(path.substringBeforeLast('/')))
                 out += VideoItem(path, name.text, c.getLong(1), c.getLong(2), classHeight(c.getInt(3), c.getInt(4)), c.getLong(5), name)
+                // Tall videos open upright (PlayerActivity.open); a turned recording swaps width and height
+                val turned = android.os.Build.VERSION.SDK_INT >= 29 && c.getInt(6) % 180 == 90
+                val (w, h) = if (turned) c.getInt(4) to c.getInt(3) else c.getInt(3) to c.getInt(4)
+                if (w > 0 && h > w) TallVideos.paths.add(path) else TallVideos.paths.remove(path)
             }
         }
         out
@@ -525,3 +529,6 @@ object SettingsBackup {
         Runtime.getRuntime().exit(0)
     }
 }
+
+/** Videos the system knows to be taller than wide: they open upright, without turning the screen first. */
+object TallVideos { val paths: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet() }

@@ -1,7 +1,7 @@
 {
-  "versionCode": 33,
-  "versionName": "0.7.4",
+  "versionCode": 34,
+  "versionName": "0.7.5",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "a85707d65e447a8501cb2d78c9a4732857f34ca768c67ee8d2a78c37f8415589",
-  "notes": "Background play for a film (in the player menu), with a music-player notification. Mini player shrinks smoothly from the video and comes back in the right shape. Films rotate, then start. Hold a series for its IMDb rating and story."
+  "sha256": "d7b1bddef6a76a86899491e2b6b44e4ba3b5b147b15c66a626482e9fffbf98e6",
+  "notes": "Films turn to landscape the moment you tap them, with no black screen first. Tall videos open upright. The version number is shown in Settings. TV: Clear all is only at the start of Continue watching."
 }

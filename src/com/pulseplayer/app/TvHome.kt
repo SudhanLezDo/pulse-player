@@ -187,8 +187,6 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     var clearLeft by remember { mutableStateOf(false) }
     val clearLeftFocus = remember { FocusRequester() }
     // The same at the other end: Right on the last card unfolds it there
-    var clearRight by remember { mutableStateOf(false) }
-    val clearRightFocus = remember { FocusRequester() }
     // The first card there is; a card that had the focus before wins
     val start = remember(d.recent.isEmpty(), d.series.isEmpty(), d.movies.isEmpty(), d.videos.isEmpty()) {
         when { d.recent.isNotEmpty() -> "r" + d.recent.first().path; d.series.isNotEmpty() -> "s" + d.series.first().title; d.movies.isNotEmpty() -> "m" + d.movies.first().path; d.videos.isNotEmpty() -> "v" + d.videos.first().path; else -> "d" + d.volumes.firstOrNull()?.path }
@@ -257,29 +255,15 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                 items(d.recent, key = { it.path }) { r ->
                     val v = plain(r, d)
                     val lead = r == d.recent.first()
-                    val tail = r == d.recent.last()
                     TvCard("r" + r.path, remote, target, r.path, v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), r.pos.toFloat() / r.dur.coerceAtLeast(1),
                         modifier = Modifier.width(212.dp).onPreviewKeyEvent { e ->
-                            val left = e.key == Key.DirectionLeft && lead; val right = e.key == Key.DirectionRight && tail
-                            if (!left && !right) return@onPreviewKeyEvent false
+                            // Clear all only at the start of the row (the right end one never glided in smoothly; the user dropped it)
+                            if (e.key != Key.DirectionLeft || !lead) return@onPreviewKeyEvent false
                             if (e.type == KeyEventType.KeyDown) scope.launch {
-                                if (left) clearLeft = true else clearRight = true
-                                withFrameNanos { }; withFrameNanos { }
-                                runCatching { (if (left) clearLeftFocus else clearRightFocus).requestFocus() }
+                                clearLeft = true; withFrameNanos { }; withFrameNanos { }; runCatching { clearLeftFocus.requestFocus() }
                             }
                             true
                         }, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
-                }
-                item(key = "clearRight") {
-                    // At the right end no widening: it appears at full size and the row glides to it in one movement (widening and then gliding looked laggy)
-                    androidx.compose.animation.AnimatedVisibility(visible = clearRight, enter = fadeIn(tween(220)) + scaleIn(tween(260, easing = FastOutSlowInEasing), 0.85f), exit = shrinkHorizontally(Motion.quick(), Alignment.Start) + fadeOut(tween(120))) {
-                        // Folds away only after it really had the focus: the first report, before it gets it, is "not focused"
-                        var had by remember { mutableStateOf(false) }
-                        // Once unfolded, the row glides so the whole pill is in view (it was half outside on the right)
-                        val seen = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                        LaunchedEffect(Unit) { withFrameNanos { }; runCatching { seen.bringIntoView() } }
-                        Box(Modifier.bringIntoViewRequester(seen).focusRequester(clearRightFocus).onFocusChanged { if (it.hasFocus) had = true else if (had) clearRight = false }) { TvPill("Clear all", R.drawable.ic_delete) { clearing = true } }
-                    }
                 }
             }
             if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
@@ -828,7 +812,7 @@ private fun TvOptions(go: (Place) -> Unit) {
                         OptionRow("Open a video link", null, false) { link = true }
                     }
                     else -> {
-                        OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.status.ifEmpty { "Version ${BuildConfig.VERSION_NAME}" }, false, f) {
+                        OptionRow(if (Update.available == null) "Check for updates" else "Install the update", Update.withVersion(), false, f) {
                             scope.launch { if (Update.available == null) Update.check(force = true) else Update.install(ctx) }
                         }
                     }

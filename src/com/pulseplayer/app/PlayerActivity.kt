@@ -142,8 +142,10 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         window.attributes = window.attributes.apply { rotationAnimation = if (isTv(this@PlayerActivity)) WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE else WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE }
         if (!isTv) intent.data?.let { u ->
             val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
-            val tall = Thumbs.ready(path)?.let { it.height > it.width } == true
+            val tall = path in TallVideos.paths || Thumbs.ready(path)?.let { it.height > it.width } == true
             if (tall) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            // Opened from our list the screen has already turned (open()); from elsewhere it turns right after the opening
+            else if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else window.decorView.postDelayed({ if (!isFinishing && (videoW == 0f || videoW >= videoH)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }, 230)
         }
         root = FrameLayout(this)
@@ -916,7 +918,25 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             // A soft fade: a card growing in portrait and then turning to landscape looked like two movements
             // Also on TVs: their video layer does not follow a growing window, so the picture flicked in at the end
             val grow = android.app.ActivityOptions.makeCustomAnimation(ctx, if (isTv(ctx)) R.anim.player_in else R.anim.player_fade, R.anim.hold).toBundle()
-            ctx.startActivity(i, grow)
+            val go = { ctx.startActivity(i, grow) }
+            // Phones: the list itself turns at the tap (Android's rotate animation), and the player opens as the turn begins,
+            // already in landscape, so no upright black page comes first. Tall videos and screens already wide open at once.
+            val act = ctx as? androidx.activity.ComponentActivity
+            val tall = path in TallVideos.paths || (path.startsWith("/") && Thumbs.ready(path)?.let { it.height > it.width } == true)
+            if (act == null || isTv(ctx) || tall || act.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) { go(); return }
+            var started = false
+            val once = Runnable { if (!started) { started = true; go() } }
+            act.addOnConfigurationChangedListener(object : androidx.core.util.Consumer<android.content.res.Configuration> {
+                override fun accept(c: android.content.res.Configuration) {
+                    if (c.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE) return
+                    act.removeOnConfigurationChangedListener(this)
+                    act.window.decorView.postDelayed(once, TURN_WAIT)
+                }
+            })
+            act.window.decorView.postDelayed(once, 900) // never left waiting
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
+        /** How long after the list starts turning the player opens. */
+        const val TURN_WAIT = 0L
     }
 }
