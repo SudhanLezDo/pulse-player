@@ -26,7 +26,7 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - `test-tools/` (local only, not on GitHub): boot.sh, stop.sh, lib.sh, wall.sh, rel.mjs, ship.sh.
 - `Balance.kt` (phones and tablets, API 28+): left/right for headphones, the player's own (one value per headphone). No link to SoundPulse any more (user, 2026-12-22): ExoPlayer gets a 2-channel `DynamicsProcessing` on its audio session, mpv a lavfi `stereotools` filter (`setBalance`). Never give mpv `audiotrack-session-id`.
 - The emulator runs with -no-audio: mpv hangs at its sound start there (0.4.2 too), so test mpv only on a real device.
-- `FilmLoader` in Motion.kt: the loading film strip in both players.
+- `FilmLoader` in Motion.kt: the loading film strip in both players; its picture is the full accent with a dark (`OnGlow`) play sign, a dimmed accent looked brown.
 - Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
 - Volume: 0 to 100 % is the device volume, 100 to 500 % (`LOUDEST`) the player's own booster, never SoundPulse's. Swipe stops at 100 %; a new swipe goes on, four times as fast. The gauge shows 0–100 in its lower half and the booster in its upper half. Phone volume keys move the same scale (`volumeKey`; held, they stop at 100 %; below 100 % exactly one device step per press, never via percent; with headphones a blocked step calls `adjustStreamVolume(ADJUST_RAISE, FLAG_SHOW_UI)` so Android asks about the safe level); the TV remote keeps the TV volume.
 - Sound timing on ExoPlayer: `DelayedSound` moves the audio renderer's clock (Engine.kt). Sound and subtitle timing are remembered per series (`ShowStore.delay`), with − / + steps (`SliderLine(step = …)`).

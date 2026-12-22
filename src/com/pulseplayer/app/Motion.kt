@@ -180,7 +180,7 @@ fun FilmLoader(modifier: Modifier = Modifier, width: Dp = 104.dp) {
         1f at 560 // the picture stands still for a moment before the next one comes
         1f at 900
     }), label = "pull")
-    val tint = Glow
+    val tint = Glow; val ink = OnGlow
     androidx.compose.foundation.Canvas(modifier.size(width, width * 0.66f)) {
         val w = size.width; val h = size.height
         val shape = androidx.compose.ui.graphics.Path().apply { addRoundRect(RoundRect(size.toRect(), CornerRadius(h * 0.22f))) }
@@ -192,10 +192,10 @@ fun FilmLoader(modifier: Modifier = Modifier, width: Dp = 104.dp) {
             for (y in listOf(h * 0.07f, h * 0.845f)) drawRoundRect(Color(0x8CFFFFFF), androidx.compose.ui.geometry.Offset(x, y), hole, CornerRadius(hole.height * 0.35f)) }
         for (i in 0..1) {
             val x = shift + i * w; val pic = Size(w * 0.86f, h * 0.56f); val left = x + (w - pic.width) / 2; val top = (h - pic.height) / 2
-            drawRoundRect(tint.copy(alpha = 0.2f), androidx.compose.ui.geometry.Offset(left, top), pic, CornerRadius(h * 0.1f))
+            drawRoundRect(tint, androidx.compose.ui.geometry.Offset(left, top), pic, CornerRadius(h * 0.1f)) // the full accent, like the Resume button: a dimmed accent looked brown
             val s = h * 0.15f; val cx = x + w / 2 - s * 0.12f; val cy = h / 2
             val play = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s * 0.7f, cy - s); lineTo(cx + s, cy); lineTo(cx - s * 0.7f, cy + s); close() }
-            drawPath(play, tint); drawPath(play, tint, style = androidx.compose.ui.graphics.drawscope.Stroke(s * 0.45f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            drawPath(play, ink); drawPath(play, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(s * 0.45f, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         }
         drawContext.canvas.restore()
     }

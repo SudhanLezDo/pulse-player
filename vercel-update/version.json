@@ -1,7 +1,7 @@
 {
-  "versionCode": 25,
-  "versionName": "0.6.6",
+  "versionCode": 26,
+  "versionName": "0.6.7",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "3060674b111c04ccbf77b7c11df36470b6fdc48e28c9efec6be475dbca2da351",
-  "notes": "Update pill in the phone's top bar. Softer opening of videos on phone and TV. Clear all: springy pull on the phone, unfolds with left or right on the TV, and plays out when cleared. Frosted popups. TV settings choose from a popup. Preferred audio language."
+  "sha256": "14bef8654fd43ac90cc17d30dafce5ead3f05e89d2ff97ffc4047dda45ed4235",
+  "notes": "The loading film strip shows your accent colour more clearly."
 }
