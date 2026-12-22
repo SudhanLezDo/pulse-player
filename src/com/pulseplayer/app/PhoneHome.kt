@@ -142,6 +142,7 @@ fun PhoneHome(refresh: Int) {
     val held = remember { mutableStateOf<VideoItem?>(null) }
     val hold = remember { { v: VideoItem -> held.value = v } }
     HeldVideo(held, data)
+    SeriesHold.s?.let { s -> SeriesMenu(s) { SeriesHold.s = null } }
     CompositionLocalProvider(LocalFrost provides frost, LocalHold provides hold) {
         Box(Modifier.fillMaxSize().background(Ink)) {
             Box(Modifier.fillMaxSize().behindGlass(page).background(Ink)) {
@@ -256,7 +257,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
     val quiet = words.isBlank() && !searching
     // With series or films above it, the long list of every video is folded away until it is wanted
     val folds = quiet && (d.series.isNotEmpty() || d.movies.isNotEmpty())
-    val open = !folds || Prefs.allOpen
+    val open = !folds || AllVideos.open
     // An empty search shows nothing yet: only what matches the words is listed
     val waiting = searching && words.isBlank()
     val columns = posterColumns()
@@ -278,7 +279,6 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                     DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp), containerColor = RaisedMore) {
                         MenuLine("Open link", R.drawable.ic_link) { menu = false; link = true }
                         MenuLine("Open a file", R.drawable.ic_folder_open) { menu = false; runCatching { pick.launch(arrayOf("video/*")) } }
-                        MenuLine("Sort and view", R.drawable.ic_sort) { menu = false; sorting = true }
                         MenuLine("Statistics", R.drawable.ic_insights) { menu = false; stats = true }
                     }
                 }
@@ -304,7 +304,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                 if (!folds) Text(if (words.isNotBlank()) "${found.size} found" else "All videos", Modifier.weight(1f).padding(start = 12.dp), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 else {
                     val turn by animateFloatAsState(if (open) 90f else 0f, Motion.quick(), label = "fold")
-                    HeaderName("All videos", d.videos.size, turn, if (open) "Hide all videos" else "Show all videos") { Prefs.allOpen = !Prefs.allOpen }
+                    HeaderName("All videos", d.videos.size, turn, if (open) "Hide all videos" else "Show all videos") { AllVideos.open = !AllVideos.open }
                     Spacer(Modifier.weight(1f))
                 }
                 if (open) { ViewButton(Prefs.view) { Prefs.view = it }; RoundIcon(R.drawable.ic_sort, "Sort and view") { sorting = true } }
@@ -488,7 +488,69 @@ private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series)
     }
 }
 
-@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) = Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, s.count) { show(s) }
+@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) = Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, s.count, onHold = { SeriesHold.s = s }) { show(s) }
+
+/** The series whose menu is open (held on the phone, or OK held / Menu on the TV). */
+internal object SeriesHold { var s by mutableStateOf<Series?>(null) }
+
+private enum class SeriesStep { MENU, RENAME, DELETE }
+
+/** Held series: go on, begin again, rename or delete all episodes. Like the menu of a single video. */
+@Composable
+internal fun SeriesMenu(s: Series, close: () -> Unit) = Sheet(null, close, low = true) { leave ->
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf(SeriesStep.MENU) }
+    var wrong by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val local = s.episodes.all { it.path.startsWith("/") }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun change(to: SeriesStep) {
+        if (VideoFiles.allowed(ctx)) { wrong = null; step = to }
+        else if (android.os.Build.VERSION.SDK_INT >= 30) VideoFiles.askAccess(ctx) else ask.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+    Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Thumb(s.next.path, Modifier.size(62.dp, 86.dp).clip(RoundedCornerShape(14.dp)))
+        Column(Modifier.padding(start = 14.dp)) {
+            Text(s.title, color = Paper, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 3.dp), color = Quiet, fontSize = 13.sp)
+        }
+    }
+    val fresh = fadeIn(Motion.fade()); val old = fadeOut(Motion.quickFade())
+    AnimatedContent(step, transitionSpec = { fresh togetherWith old }, contentAlignment = Alignment.BottomCenter, label = "series step") { now ->
+        Column(Modifier.fillMaxWidth()) {
+            when (now) {
+                SeriesStep.MENU -> {
+                    val next = s.next
+                    Choice("Play " + (episodeText(next.name) ?: "next episode"), R.drawable.ic_play_arrow) { leave(); PlayerActivity.open(ctx, next.path) }
+                    Choice("Start from the first episode", R.drawable.ic_replay) { leave(); Resume.forget(s.episodes.first().path); PlayerActivity.open(ctx, s.episodes.first().path) }
+                    if (local) Choice("Rename series", R.drawable.ic_edit) { change(SeriesStep.RENAME) }
+                    if (local) Choice("Delete series", R.drawable.ic_delete, Color(if (palette.dark) 0xFFFF8A80 else 0xFFC62828)) { change(SeriesStep.DELETE) }
+                }
+                SeriesStep.RENAME -> {
+                    var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(s.title, androidx.compose.ui.text.TextRange(s.title.length))) }
+                    val focus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { focus.requestFocusSafely() }
+                    fun save() { if (busy) return; busy = true; scope.launch { val (n, w) = VideoFiles.renameSeries(ctx, s.episodes, s.title, text.text); wrong = w; busy = false; if (w == null && n > 0) leave() } }
+                    BasicTextField(
+                        text, { text = it.copy(text = it.text.replace('\n', ' ')); wrong = null }, Modifier.fillMaxWidth().focusRequester(focus).clip(RoundedCornerShape(20.dp)).background(RaisedMore).padding(18.dp, 14.dp),
+                        maxLines = 3, textStyle = TextStyle(color = Paper, fontSize = 16.sp, lineHeight = 21.sp), cursorBrush = SolidColor(AccentText),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() })
+                    )
+                    wrong?.let { Text(it, Modifier.padding(6.dp, 10.dp, 6.dp, 0.dp), color = AccentText, fontSize = 13.sp) }
+                    Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.spacedBy(10.dp, Alignment.End)) { Chip("Cancel", false) { step = SeriesStep.MENU }; Chip("Rename", true) { save() } }
+                }
+                SeriesStep.DELETE -> {
+                    Text(wrong ?: "Delete all ${s.episodes.size} episodes?", Modifier.padding(top = 2.dp, bottom = 14.dp), color = Paper, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp, Alignment.End)) {
+                        Chip("Cancel", false) { step = SeriesStep.MENU }
+                        Chip("Delete", true) { if (!busy) { busy = true; scope.launch { val left = VideoFiles.deleteSeries(ctx, s.episodes); busy = false; if (left == 0) leave() else wrong = "$left episodes could not be deleted." } } }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable private fun Swipe(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
 
@@ -832,6 +894,9 @@ fun LinkDialog(close: () -> Unit) {
 }
 
 /** The official Expressive wave, with the real progress of the download. */
+/** "All videos" on the Watch page: folded at every start of the app, open only until the app is closed (the user wants it folded by default). */
+private object AllVideos { var open by mutableStateOf(false) }
+
 /** Whether the update popup is open; the pill and the settings line open it too. */
 private object UpdateAsk { var open by mutableStateOf(false) }
 
@@ -843,7 +908,8 @@ private fun UpdateSheet(close: () -> Unit) = Sheet(null, close, low = true) { le
     val scope = rememberCoroutineScope()
     val u = Update.available ?: run { LaunchedEffect(Unit) { leave() }; return@Sheet }
     val p by animateFloatAsState(Update.progress, Motion.slow(), label = "download")
-    val loading = Update.progress > 0f
+    // "Starting" right away: following the link to the download takes a few seconds before the first bytes come
+    val loading = Update.progress > 0f || Update.starting
     Row(verticalAlignment = Alignment.CenterVertically) {
         AppIconPreview(AppIcon.current(ctx), 52.dp, false)
         Column(Modifier.padding(start = 14.dp)) {
@@ -854,8 +920,9 @@ private fun UpdateSheet(close: () -> Unit) = Sheet(null, close, low = true) { le
     if (u.notes.isNotBlank()) Text(u.notes, Modifier.padding(top = 14.dp), color = Paper.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp)
     AnimatedVisibility(loading, enter = expandVertically(Motion.normal()) + fadeIn(), exit = shrinkVertically(Motion.quick()) + fadeOut()) {
         Column(Modifier.padding(top = 18.dp)) {
-            androidx.compose.material3.LinearWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = Glow, trackColor = Glow.copy(alpha = 0.2f))
-            Text("${(Update.progress * 100).toInt()} %", Modifier.padding(top = 8.dp), color = Quiet, fontSize = 13.sp)
+            if (Update.progress > 0f) androidx.compose.material3.LinearWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = Glow, trackColor = Glow.copy(alpha = 0.2f))
+            else androidx.compose.material3.LinearWavyProgressIndicator(Modifier.fillMaxWidth(), color = Glow, trackColor = Glow.copy(alpha = 0.2f))
+            Text(if (Update.progress > 0f) "${(Update.progress * 100).toInt()} %" else "Starting download…", Modifier.padding(top = 8.dp), color = Quiet, fontSize = 13.sp)
         }
     }
     if (!loading && Update.status.startsWith("Allow") || Update.status.startsWith("Update failed")) Text(Update.status, Modifier.padding(top = 12.dp), color = AccentText, fontSize = 13.sp)
@@ -1144,6 +1211,12 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
     // Each choice is one line with its value; the choices open in a sheet, so the page stays short
     var pick by remember { mutableStateOf<String?>(null) }
     pick?.let { which -> PickSheet(which) { pick = null } }
+    // Settings to a file and back (to another phone or tablet)
+    var backupNote by remember { mutableStateOf("") }
+    val saveTo = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri -> if (uri != null) backupNote = if (SettingsBackup.export(ctx, uri)) "Saved" else "Could not save" }
+    val openFrom = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { val wrong = SettingsBackup.import(ctx, uri); if (wrong == null) SettingsBackup.restart(ctx) else backupNote = wrong }
+    }
     Page(narrow = true) {
         item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 4.dp)) }
         item {
@@ -1170,6 +1243,8 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
             Group("Library") {
                 SwitchLine("Ratings and stories from IMDb", Prefs.filmInfo) { Prefs.filmInfo = it }
                 LinkLine("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}") { openFolders() }
+                LinkLine("Export settings", backupNote) { runCatching { saveTo.launch("Pulse Player settings.json") } }
+                LinkLine("Import settings") { runCatching { openFrom.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) } }
                 LinkLine("Check for updates", if (Update.available != null) "Version ${Update.available?.name}" else Update.status.ifEmpty { BuildConfig.VERSION_NAME }) {
                     scope.launch { if (Update.available == null) Update.check(force = true); if (Update.available != null) UpdateAsk.open = true }
                 }

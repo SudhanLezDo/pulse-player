@@ -137,7 +137,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         // Landscape is declared in the manifest: the system knows it before the window exists, so opening and turning are one movement.
         // Only a video known to be tall (its thumbnail) asks for portrait here; the real size corrects it later if needed.
         // The turn is a cross-fade, not the screen spinning: the list melts into the landscape player
-        window.attributes = window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
+        // Phones: Android's own rotate animation (the user's wish); TVs do not turn
+        window.attributes = window.attributes.apply { rotationAnimation = if (isTv(this@PlayerActivity)) WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE else WindowManager.LayoutParams.ROTATION_ANIMATION_ROTATE }
         if (!isTv) intent.data?.let { u ->
             val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
             val tall = Thumbs.ready(path)?.let { it.height > it.width } == true

@@ -56,6 +56,9 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Downloads: the APK is a GitHub release asset (`ship.sh` makes the release first), the update site only redirects `/PulsePlayer.apk` there (`rel.mjs` writes the redirect per version). Vercel served the 28 MB file at about 24 KB/s.
 - TV controls leave as they come: fade with a small sink; subtitles go down only after.
 - App icon (separate from the accent): one activity-alias per choice in the manifest (`.IconClassic` … `.IconMidnight`), exactly one enabled, switched by `AppIcon.set` (new one on first). Phone and TV settings. Icons: res/drawable/ic_bg_*.xml + ic_fg_tv; TV banners: banner_*.png made by `node test-tools/banners.mjs` (hue shift of banner.png). The TV line has no left/right: each change makes the launcher redraw.
+- Series menu (hold on phone, OK held / Menu on TV): play next, from the first episode, rename (`VideoFiles.renameSeries`: the show name in every file name, with subtitles and places), delete all (asks). `SeriesHold` holds the series.
+- Settings export/import (`SettingsBackup`, phone settings): JSON with every setting and its type plus the app icon; import clears to defaults first, then restarts the app.
+- All videos on the Watch page is folded at every app start (`AllVideos`, not saved). Phones use Android's rotate animation when a film opens.
 - A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

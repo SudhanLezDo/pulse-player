@@ -23,6 +23,8 @@ object Update {
     var available by mutableStateOf<Info?>(null); private set
     var status by mutableStateOf(""); private set
     var progress by mutableStateOf(0f); private set
+    /** From the tap on Update until the first bytes arrive. */
+    var starting by mutableStateOf(false); private set
     private var busy = false
     private var checkedAt = 0L
 
@@ -56,6 +58,7 @@ object Update {
             return
         }
         busy = true
+        starting = true
         try {
             val apk = withContext(Dispatchers.IO) { download(ctx, info) }
             status = "Opening the installer…"
@@ -70,6 +73,7 @@ object Update {
             status = "Update failed: ${e.message}"
         } finally {
             busy = false
+            starting = false
             progress = 0f
         }
     }
@@ -95,6 +99,7 @@ object Update {
                     if (n < 0) break
                     out.write(buf, 0, n); digest.update(buf, 0, n)
                     done += n
+                    starting = false
                     if (total > 0) progress = done.toFloat() / total
                     status = if (total > 0) "Downloading ${done * 100 / total}%" else "Downloading ${done / 1_000_000} MB"
                 }

@@ -155,6 +155,7 @@ fun TvHome(refresh: Int, settings: Boolean = false) {
         }
     }
     held?.let { v -> TvMenu(v, data?.movies?.any { it.path == v.path } == true) { held = null } }
+    SeriesHold.s?.let { s -> TvSeriesMenu(s) { SeriesHold.s = null } }
 }
 
 private fun facts(v: VideoItem, folder: Boolean = false) = listOfNotNull(if (v.duration > 0) longTime(v.duration) else null, qualityText(v.height), if (v.size > 0) sizeText(v.size) else null, if (folder) v.folder else null).joinToString("  ·  ")
@@ -280,7 +281,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                 }
             }
             if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
-                TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = m, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
+                TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = m, onHold = { SeriesHold.s = s }, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
             }
             if (d.movies.isNotEmpty()) part("Movies", d.movies, { "m" + it.path }, Prefs.tvMovies, { go(Place.All(Kind.MOVIES)) }) { v, m ->
                 TvCard("m" + v.path, remote, target, v.path, v.name.title, listOfNotNull(v.name.year?.toString(), if (v.duration > 0) longTime(v.duration) else null).joinToString("  ·  "), seen(v.path), m, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(v.name.year?.toString(), facts(v)).joinToString("  ·  "), Triple(v.name.title, v.name.year, false))) }) { PlayerActivity.open(ctx, v.path) }
@@ -527,7 +528,7 @@ private fun TvAll(kind: Kind, d: HomeData, remote: Remote, go: (Place) -> Unit) 
     TvGrid { n ->
         wide("title") { TvTitle(kind.label, if (kind == Kind.SERIES) "${d.series.size}" else folderLine(videos), kind != Kind.SERIES) }
         if (kind == Kind.SERIES) items(d.series, key = { it.title }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(1) }) { s ->
-            if (n > 1) TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = Modifier.fillMaxWidth()) { go(Place.Show(s.title)) }
+            if (n > 1) TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = Modifier.fillMaxWidth(), onHold = { SeriesHold.s = s }) { go(Place.Show(s.title)) }
             else OptionRow(s.title, s.count, false, if ("s" + s.title == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Show(s.title)) }
         } else items(videos, key = { it.path }) { v -> TvVideo(v, if (kind == Kind.MOVIES || n > 1) v.name.title else v.title, if (kind == Kind.MOVIES || n > 1) short(v) else facts(v, true), remote, target, n == 1) }
     }
@@ -589,6 +590,46 @@ private fun TvFolder(dir: File, d: HomeData, refresh: Int, remote: Remote, go: (
 // ---------------------------------------------------------------- hold OK on a video
 
 private enum class Ask { MENU, RENAME, DELETE, DETAILS }
+
+@Composable
+private fun TvSeriesMenu(s: Series, close: () -> Unit) = Sheet(null, close) { leave ->
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableStateOf(Ask.MENU) }
+    var wrong by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val focus = remember(step) { FocusRequester() }
+    LaunchedEffect(step) { focus.requestFocusSafely() }
+    fun change(to: Ask) { if (VideoFiles.allowed(ctx)) { wrong = null; step = to } else wrong = "Allow file access for Pulse Player in the TV's settings first." }
+    Text(s.title, color = Paper, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(listOfNotNull(s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 3.dp, bottom = 12.dp), color = Quiet, fontSize = 13.sp)
+    wrong?.let { Text(it, Modifier.padding(bottom = 10.dp), color = AccentText, fontSize = 14.sp) }
+    when (step) {
+        Ask.RENAME -> {
+            var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(s.title, androidx.compose.ui.text.TextRange(s.title.length))) }
+            fun save() { if (busy) return; busy = true; scope.launch { val (n, w) = VideoFiles.renameSeries(ctx, s.episodes, s.title, text.text); wrong = w; busy = false; if (w == null && n > 0) leave() } }
+            androidx.compose.foundation.text.BasicTextField(
+                text, { text = it.copy(text = it.text.replace('\n', ' ')) }, Modifier.fillMaxWidth().focusRequester(focus).clip(RoundedCornerShape(16.dp)).background(RaisedMore).padding(16.dp, 13.dp), maxLines = 3,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Paper, fontSize = 16.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(AccentText),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done), keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() })
+            )
+            OptionRow("Rename", null, false) { save() }
+            OptionRow("Cancel", null, false) { step = Ask.MENU }
+        }
+        Ask.DELETE -> {
+            Text("Delete all ${s.episodes.size} episodes?", Modifier.padding(bottom = 10.dp), color = Paper, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            OptionRow("Cancel", null, false, Modifier.focusRequester(focus)) { step = Ask.MENU }
+            OptionRow("Delete", null, false) { if (!busy) { busy = true; scope.launch { val left = VideoFiles.deleteSeries(ctx, s.episodes); busy = false; if (left == 0) leave() else wrong = "$left episodes could not be deleted." } } }
+        }
+        else -> {
+            val next = s.next
+            OptionRow("Play " + (episodeText(next.name) ?: "next episode"), null, false, Modifier.focusRequester(focus)) { leave(); PlayerActivity.open(ctx, next.path) }
+            OptionRow("Start from the first episode", null, false) { leave(); Resume.forget(s.episodes.first().path); PlayerActivity.open(ctx, s.episodes.first().path) }
+            OptionRow("Rename series", null, false) { change(Ask.RENAME) }
+            OptionRow("Delete series", null, false) { change(Ask.DELETE) }
+        }
+    }
+}
 
 @Composable
 private fun TvMenu(v: VideoItem, isFilm: Boolean, close: () -> Unit) = Sheet(null, close) { leave ->

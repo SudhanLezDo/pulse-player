@@ -43,6 +43,29 @@ object VideoFiles {
         null
     }
 
+    /**
+     * A whole series: the show's name in every episode's file name is changed (written with spaces, dots or dashes between the words),
+     * each with its subtitles and remembered place. Episodes whose file name does not contain the name are left as they are.
+     * Returns how many were renamed, or a message.
+     */
+    suspend fun renameSeries(ctx: Context, episodes: List<VideoItem>, old: String, wanted: String): Pair<Int, String?> {
+        val name = wanted.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").replace(Regex(" +"), " ").trim()
+        if (name.isEmpty()) return 0 to "Enter a name."
+        val words = old.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return 0 to "This series cannot be renamed."
+        val pattern = Regex(words.joinToString("[ ._\\-]+") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
+        var done = 0
+        for (e in episodes) {
+            val base = File(e.path).nameWithoutExtension
+            if (!pattern.containsMatchIn(base)) continue
+            if (rename(ctx, e.path, pattern.replaceFirst(base, Regex.escapeReplacement(name))) == null) done++
+        }
+        return done to if (done == 0) "The episode files do not contain this name, so nothing was renamed." else null
+    }
+
+    /** Every episode of a series, with its subtitles. Returns how many could not be deleted. */
+    suspend fun deleteSeries(ctx: Context, episodes: List<VideoItem>): Int = episodes.count { !delete(ctx, it.path) }
+
     suspend fun delete(ctx: Context, path: String): Boolean = withContext(Dispatchers.IO) {
         val f = File(path)
         val size = f.length()

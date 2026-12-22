@@ -475,3 +475,53 @@ fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
+
+/**
+ * Settings to a file and back, to take them to another phone or tablet: every setting with its type, and the app icon.
+ * Import writes them and starts the app again, so every screen reads them fresh.
+ */
+object SettingsBackup {
+    private val skip = setOf("updateAsked") // belongs to this device's update state, not to the settings
+
+    fun export(ctx: android.content.Context, uri: android.net.Uri): Boolean = runCatching {
+        val prefs = org.json.JSONObject()
+        Prefs.sp.all.forEach { (k, v) ->
+            if (k in skip || v == null) return@forEach
+            val t = when (v) { is Int -> "i"; is Boolean -> "b"; is Long -> "l"; is Float -> "f"; is String -> "s"; else -> return@forEach }
+            prefs.put(k, org.json.JSONObject().put("t", t).put("v", v))
+        }
+        val j = org.json.JSONObject().put("app", "Pulse Player").put("format", 1).put("version", BuildConfig.VERSION_NAME)
+            .put("icon", AppIcon.current(ctx).key).put("settings", prefs)
+        ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(j.toString(2).toByteArray()) }
+    }.isSuccess
+
+    /** Null when it worked, else a short message. */
+    fun import(ctx: android.content.Context, uri: android.net.Uri): String? {
+        val j = runCatching { org.json.JSONObject(ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }) }.getOrNull()
+            ?: return "This file cannot be read."
+        if (j.optString("app") != "Pulse Player") return "This is not a Pulse Player settings file."
+        val s = j.optJSONObject("settings") ?: return "This file has no settings."
+        // The other device ends up exactly like this one: what the file does not name goes back to its default
+        val kept = Prefs.sp.all.filterKeys { it in skip }
+        val e = Prefs.sp.edit().clear()
+        kept.forEach { (k, v) -> if (v is String) e.putString(k, v) }
+        s.keys().forEach { k ->
+            if (k in skip) return@forEach
+            val o = s.optJSONObject(k) ?: return@forEach
+            when (o.optString("t")) {
+                "i" -> e.putInt(k, o.optInt("v")); "b" -> e.putBoolean(k, o.optBoolean("v")); "l" -> e.putLong(k, o.optLong("v"))
+                "f" -> e.putFloat(k, o.optDouble("v").toFloat()); "s" -> e.putString(k, o.optString("v"))
+            }
+        }
+        e.commit()
+        j.optString("icon").takeIf { k -> AppIcon.all.any { it.key == k } }?.let { AppIcon.set(ctx, it) }
+        return null
+    }
+
+    /** Start again with the imported settings. */
+    fun restart(ctx: android.content.Context) {
+        val i = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return
+        ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        Runtime.getRuntime().exit(0)
+    }
+}
