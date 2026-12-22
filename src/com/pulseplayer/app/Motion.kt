@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
@@ -74,6 +75,9 @@ object Motion {
     // Arriving and leaving
     @Composable fun popIn(from: Float = 0.7f): EnterTransition = scaleIn(quick(), from) + fadeIn(quickFade())
     @Composable fun popOut(to: Float = 0.8f): ExitTransition = scaleOut(quick(), to) + fadeOut(quickFade())
+    /** The player's controls: a short fade with a glide of a few dp, from above for the top, from below for the bottom. Subtle on purpose. */
+    @Composable fun controlsIn(from: Dp): EnterTransition { val px = with(androidx.compose.ui.platform.LocalDensity.current) { from.roundToPx() }; return fadeIn(tween(220)) + slideInVertically(normal()) { px } }
+    @Composable fun controlsOut(to: Dp): ExitTransition { val px = with(androidx.compose.ui.platform.LocalDensity.current) { to.roundToPx() }; return fadeOut(tween(160)) + slideOutVertically(tween(200)) { px } }
     @Composable fun riseIn(): EnterTransition = slideInVertically(normal()) { it / 2 } + fadeIn(fade())
     @Composable fun sinkOut(): ExitTransition = slideOutVertically(quick()) { it / 2 } + fadeOut(quickFade())
     @Composable fun sideIn(): EnterTransition = slideInHorizontally(normal()) { it / 2 } + fadeIn(fade())

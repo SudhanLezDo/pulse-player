@@ -24,11 +24,11 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Zoom past the screen edge on TVs: the TCL video hardware ignores the crop and squeezes the whole picture in. `ExoEngine.place` therefore switches to a TextureView there; never enlarge a SurfaceView past the screen on a TV. The emulator does not show this bug.
 - `Details.kt`: media details (media3-inspector). Tablets: `breadth()` multiplies columns, `Page(narrow = true)` for settings.
 - `test-tools/` (local only, not on GitHub): boot.sh, stop.sh, lib.sh, wall.sh, rel.mjs, ship.sh.
-- `Balance.kt` (phones and tablets, API 28+): left/right for headphones. SoundPulse running → only its value is shown and set through its `LinkProvider`; otherwise ExoPlayer gets a 2-channel `DynamicsProcessing` on its audio session and mpv a lavfi `stereotools` filter (`setBalance`). Never give mpv `audiotrack-session-id`. With SoundPulse 1.2.43+ (`canBoost`) the volume above 100 % IS SoundPulse's booster (`Balance.boost`, 200 % = +6 dB, never both apps boosting); with an older SoundPulse that boosts, the volume stops at 100 %.
+- `Balance.kt` (phones and tablets, API 28+): left/right for headphones, the player's own (one value per headphone). No link to SoundPulse any more (user, 2026-12-22): ExoPlayer gets a 2-channel `DynamicsProcessing` on its audio session, mpv a lavfi `stereotools` filter (`setBalance`). Never give mpv `audiotrack-session-id`.
 - The emulator runs with -no-audio: mpv hangs at its sound start there (0.4.2 too), so test mpv only on a real device.
 - `FilmLoader` in Motion.kt: the loading film strip in both players.
 - Accent colours: `accents` in `Look.kt`; use `Glow` / `AccentText`, never a fixed orange.
-- Volume swipe: stops at 100 %; only a new swipe starting there reaches 200 %. Phone volume keys move the same scale (`volumeKey`; held, they stop at 100 %; below 100 % exactly one device step per press, never via percent; with headphones a blocked step calls `adjustStreamVolume(ADJUST_RAISE, FLAG_SHOW_UI)` so Android asks about the safe level); the TV remote keeps the TV volume.
+- Volume: 0 to 100 % is the device volume, 100 to 500 % (`LOUDEST`) the player's own booster, never SoundPulse's. Swipe stops at 100 %; a new swipe goes on, four times as fast. The gauge shows 0–100 in its lower half and the booster in its upper half. Phone volume keys move the same scale (`volumeKey`; held, they stop at 100 %; below 100 % exactly one device step per press, never via percent; with headphones a blocked step calls `adjustStreamVolume(ADJUST_RAISE, FLAG_SHOW_UI)` so Android asks about the safe level); the TV remote keeps the TV volume.
 - Sound timing on ExoPlayer: `DelayedSound` moves the audio renderer's clock (Engine.kt). Sound and subtitle timing are remembered per series (`ShowStore.delay`), with − / + steps (`SliderLine(step = …)`).
 - Subtitle size 20–400 % (`SUB_SMALLEST`/`SUB_LARGEST`), height 0–90 %.
 - Swipe seeking: across the screen = 90 s + up to a quarter of the video (max 15 min), growing with the square of the distance.
@@ -43,6 +43,8 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Ratings and stories: `FilmInfo.warm` reads them all when the page opens, `peek` shows them at once.
 - mpv start: `fontCache` writes a fonts.conf with a cache (without it 0.6 s per start) and maps the family names to Android fonts; resuming starts at a keyframe (`hr-seek=no` until playback-restart). Press to first picture on the TV: about 1 s.
 - Testing on the TV: send a key only while Pulse Player is the top activity, else it lands in the launcher.
+- The phone player turns to landscape (or portrait, from the thumbnail) in onCreate, before its first picture, so opening and turning are one movement. Controls fade with a small glide (`Motion.controlsIn`).
+- Settings: long choices are one line with the value, chosen in `PickSheet`.
 - A folder given to the player is refused (it must never enter Continue watching).
 - Holding a subtitle selects it (`PlayerActivity.editing`): drag = height, pinch = size, tap elsewhere = back to the video. Holding elsewhere = double speed.
 - Background play, sound only and Android Auto were removed in 0.3.6 at the user's request (they are in the GitHub history at 0.3.5). Leaving the player pauses it. Never show video in a moving car, not even for a test.

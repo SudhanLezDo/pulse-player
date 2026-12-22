@@ -131,6 +131,13 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+        // Turn before the first picture: opening and turning are then one movement instead of open, wait, rotate.
+        // Most videos are wide; the thumbnail tells the others. The real size corrects it later if needed.
+        if (!isTv) intent.data?.let { u ->
+            val path = if (u.scheme == "file") u.path.orEmpty() else u.toString()
+            val tall = Thumbs.ready(path)?.let { it.height > it.width } == true
+            requestedOrientation = if (tall) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         root = FrameLayout(this)
         videoHost = FrameLayout(this)
         compose = ComposeView(this).apply { setContent { AppTheme { if (isTv) TvPlayer(this@PlayerActivity) else PhonePlayer(this@PlayerActivity) } } }
@@ -461,23 +468,16 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     fun restart() { Resume.forget(uri); engine?.seekTo(0); engine?.setPlaying(true); position = 0 }
     fun changeSpeed(v: Float) { speed = v.coerceIn(0.25f, 4f); ShowStore.speedChanged(uri, speed); engine?.setSpeed(speed) }
-    fun changeBoost(v: Int) { boost = v.coerceIn(100, 200); engine?.setBoost(boost) }
+    fun changeBoost(v: Int) { boost = v.coerceIn(100, LOUDEST); engine?.setBoost(boost) }
 
     /** One scale: up to 100 is the device's own volume, 100 to 200 makes the sound louder than that. */
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     /** Left / right for headphones. Never on a TV. */
     val balance: Balance? by lazy { if (!isTv && Balance.possible) Balance(this) else null }
-    /**
-     * SoundPulse is on for these headphones and can be steered from here: then everything above 100 % is SoundPulse's own booster,
-     * the same value in both apps, and this player adds nothing of its own. 200 % is +6 dB in both ways.
-     */
-    private val shared get() = balance?.state?.let { it.linked && it.canBoost } == true
-    private val theirs get() = balance?.state?.let { Math.round(100 * Math.pow(10.0, it.boostDb / 20.0)).toInt() } ?: 100
-    /** An older SoundPulse that already makes it louder: both together would be far too loud. */
-    val loudest get() = when { shared -> maxOf(200, theirs); balance?.state?.boosting == true -> 100; else -> 200 }
+    /** Up to 500 %: everything above 100 % is this player's own booster. */
+    val loudest = LOUDEST
     val volume: Int
         get() = when {
-            shared && theirs > 100 -> theirs
             boost > 100 -> boost
             else -> audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         }
@@ -487,21 +487,16 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val step = Math.round(minOf(level, 100) * max / 100f)
         if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) != step) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0) }
-        if (shared) {
-            if (boost != 100) changeBoost(100)
-            balance?.boost(if (level > 100) (20 * Math.log10(level / 100.0)).toFloat() else 0f)
-        } else {
-            val b = maxOf(level, 100)
-            if (b != boost) changeBoost(b)
-        }
+        val b = maxOf(level, 100)
+        if (b != boost) changeBoost(b)
         showGauge(Gauge.VOLUME, level)
     }
     /** Phones: the volume keys move this player's own scale. Held, they stop at 100 %; a new press goes on to the boost. */
     private fun volumeKey(up: Boolean, repeat: Int) {
         val now = volume
         when {
-            up && now >= 100 -> changeVolume(if (now == 100 && repeat > 0) 100 else now + 10)
-            !up && now > 100 -> changeVolume(maxOf(100, now - 10))
+            up && now >= 100 -> changeVolume(if (now == 100 && repeat > 0) 100 else now + 20)
+            !up && now > 100 -> changeVolume(maxOf(100, now - 20))
             else -> {
                 // Below 100 % exactly one of the phone's own steps: going through percent rounded back to the same step on phones with many steps
                 val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -512,7 +507,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
                 // Headphones: Android keeps an app below the safe level until the user agrees in its own question
                 if (up && got < want) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI) }
                 val level = audio.getStreamVolume(AudioManager.STREAM_MUSIC).let { if (it >= max) 100 else it * 100 / max }
-                if (boost != 100 && !shared) changeBoost(100)
+                if (boost != 100) changeBoost(100)
                 showGauge(Gauge.VOLUME, level)
             }
         }
@@ -773,6 +768,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     companion object {
         const val SUB_DELAY = 30_000L
+        const val LOUDEST = 500
         const val SUB_SMALLEST = 20
         const val SUB_LARGEST = 400
         const val AUDIO_DELAY = 5_000L

@@ -1,7 +1,7 @@
 {
-  "versionCode": 22,
-  "versionName": "0.6.3",
+  "versionCode": 23,
+  "versionName": "0.6.4",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "2d499804c62bfcf1272136d68fe340946e39e591cd77aed83321a4c4af80c897",
-  "notes": "TV: films start about twice as fast, ratings and stories are there at once, rows glide under the focused card, and the title changes smoothly."
+  "sha256": "3892ebd3fb317328a07eb0bbd0540de80a81ba57198f974ea92ca38519c4b64f",
+  "notes": "Balance and booster are the player's own (booster up to 500 %). Videos open already turned. Softer controls. Subtitle timing on the subtitle list. Back closes the search. Tidier settings."
 }

@@ -20,37 +20,26 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Left / right balance for headphones, phones and tablets only.
- * Exactly one app does the work: while SoundPulse is on it changes the sound of the whole device, so this class only shows and moves
- * SoundPulse's own value (see LinkProvider there). Otherwise it changes the sound of this player itself, with a value per headphone.
+ * Left / right balance for headphones, phones and tablets only. The player's own: it changes the sound of this player,
+ * with a value per headphone, whether SoundPulse is installed or not (the user wants no link between the two apps).
  */
 @RequiresApi(28)
 class Balance(private val ctx: Context) {
-    /** [db] -10 (left) to 10 (right). [linked] = SoundPulse does the work. [boosting] = SoundPulse also makes it louder.
-     *  [offer] = SoundPulse is new here and at the centre, but this player has a value for the headphones: take it over?
-     *  [boostDb] = SoundPulse's booster, 0 to 20; [canBoost] = this SoundPulse lets the player move it (1.2.43 and later). */
-    data class State(val headphone: Boolean = false, val name: String = "", val db: Float = 0f, val linked: Boolean = false, val boosting: Boolean = false, val offer: Float = 0f, val boostDb: Float = 0f, val canBoost: Boolean = false)
+    /** [db] -10 (left) to 10 (right). */
+    data class State(val headphone: Boolean = false, val name: String = "", val db: Float = 0f)
     var state by mutableStateOf(State()); private set
 
-    private val link = Uri.parse("content://com.soundpulse.app.link/state")
     private val sp = ctx.getSharedPreferences("balance", Context.MODE_PRIVATE)
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private val thread = HandlerThread("balance").apply { start() }
-    private val worker = Handler(thread.looper)
     private var key = ""
-    private var movedAt = 0L
 
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>) = refresh()
         override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>) = refresh()
     }
-    private val watch = object : ContentObserver(main) { override fun onChange(self: Boolean) = refresh() }
-    private var watching = false
 
-    private fun ask(what: String, extras: Bundle? = null): Bundle? = runCatching { ctx.contentResolver.call(link, what, null, extras) }.getOrNull()
-
-    /** The same names that SoundPulse uses, so a headphone is the same one in both apps. */
+    /** One value per headphone, by its name. */
     private fun output(): Pair<String, String>? {
         val all = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         fun name(d: AudioDeviceInfo, other: String) = d.productName?.toString()?.trim()?.ifEmpty { null } ?: other
@@ -60,54 +49,19 @@ class Balance(private val ctx: Context) {
         return null
     }
 
-    fun refresh() { worker.removeCallbacks(read); worker.post(read) }
-    private val read = Runnable {
+    fun refresh() {
         val out = output()
-        val b = ask("get")
-        val own = out?.let { sp.getFloat(it.first, 0f) } ?: 0f
-        val linked = b?.getBoolean("working") == true
-        val theirs = if (linked) b!!.getFloat("balanceDb") else 0f
-        val offer = if (linked && out != null && !sp.getBoolean("met " + out.first, false) && abs(own) >= 0.05f && abs(theirs) < 0.05f) own else 0f
-        // From the first meeting on both keep the same value, so it stays when SoundPulse is switched off
-        if (linked && out != null && offer == 0f) sp.edit().putBoolean("met " + out.first, true).putFloat(out.first, theirs).apply()
-        val boostDb = if (linked) b!!.getFloat("boostDb") else 0f
-        val next = State(out != null, if (linked) b!!.getString("deviceName").orEmpty() else out?.second.orEmpty(), if (linked) theirs else own, linked, boostDb > 0.05f, offer, boostDb, linked && b!!.getBoolean("canBoost"))
-        main.post {
-            key = out?.first.orEmpty()
-            if (b != null && !watching) { watching = true; runCatching { ctx.contentResolver.registerContentObserver(link, false, watch) } }
-            // While the finger moves the slider, an older answer must not pull it back
-            state = if (android.os.SystemClock.uptimeMillis() - movedAt < 600) next.copy(db = state.db, boostDb = state.boostDb, boosting = state.boosting) else next
-            apply()
-        }
+        key = out?.first.orEmpty()
+        state = State(out != null, out?.second.orEmpty(), out?.let { sp.getFloat(it.first, 0f) } ?: 0f)
+        apply()
     }
 
     fun change(v: Float) {
         val db = ((v * 10).roundToInt() / 10f).coerceIn(-10f, 10f)
         if (!state.headphone || db == state.db) return
-        movedAt = android.os.SystemClock.uptimeMillis()
-        state = state.copy(db = db, offer = 0f)
-        if (state.linked) {
-            if (key.isNotEmpty()) sp.edit().putBoolean("met $key", true).apply()
-            worker.removeCallbacksAndMessages(this); worker.postAtTime({ ask("set", Bundle().apply { putFloat("balanceDb", db) }) }, this, android.os.SystemClock.uptimeMillis()) }
-        else { if (key.isNotEmpty()) sp.edit().putFloat(key, db).apply(); apply() }
-    }
-
-    /** SoundPulse's booster for these headphones, in dB. Only while [State.canBoost]. */
-    fun boost(db: Float) {
-        val v = ((db * 10).roundToInt() / 10f).coerceIn(0f, 20f)
-        if (!state.canBoost || v == state.boostDb) return
-        movedAt = android.os.SystemClock.uptimeMillis()
-        state = state.copy(boostDb = v, boosting = v > 0.05f)
-        worker.removeCallbacksAndMessages(boostToken)
-        worker.postAtTime({ ask("set", Bundle().apply { putFloat("boostDb", v) }) }, boostToken, android.os.SystemClock.uptimeMillis() + 60)
-    }
-    private val boostToken = Any()
-
-    fun answer(use: Boolean) {
-        val v = state.offer
-        sp.edit().putBoolean("met $key", true).apply()
-        state = state.copy(offer = 0f)
-        if (use) change(v) else refresh()
+        state = state.copy(db = db)
+        if (key.isNotEmpty()) sp.edit().putFloat(key, db).apply()
+        apply()
     }
 
     // ---- the player's own sound
@@ -121,7 +75,7 @@ class Balance(private val ctx: Context) {
     fun attach(id: Int) { if (id == session && own == null) return; own = null; drop(); session = id; apply() }
     private fun drop() { main.removeCallbacks(glide); runCatching { effect?.release() }; effect = null; left = 0f; right = 0f }
 
-    private fun wanted() = if (state.headphone && !state.linked) state.db else 0f
+    private fun wanted() = if (state.headphone) state.db else 0f
     private fun apply() {
         own?.let { it(wanted()); return }
         if (session <= 0) return
@@ -151,8 +105,7 @@ class Balance(private val ctx: Context) {
 
     fun close() {
         audio.unregisterAudioDeviceCallback(devices)
-        if (watching) ctx.contentResolver.unregisterContentObserver(watch)
-        drop(); thread.quitSafely()
+        drop()
     }
 
     companion object { val possible get() = Build.VERSION.SDK_INT >= 28 }

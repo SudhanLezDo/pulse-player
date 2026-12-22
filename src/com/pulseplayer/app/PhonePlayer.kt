@@ -83,10 +83,10 @@ fun PhonePlayer(p: PlayerActivity) {
             var leaving by remember { mutableStateOf(false) }
             LaunchedEffect(sheet) { if (sheet) leaving = true else if (leaving) { kotlinx.coroutines.delay(230); leaving = false } }
             val shown = p.screen == Screen.CONTROLS && !p.locked && !leaving
-            AnimatedVisibility(shown && !p.scrubbing, enter = fadeIn(Motion.quickFade()), exit = fadeOut(Motion.quickFade())) { TopAndMiddle(p) }
+            AnimatedVisibility(shown && !p.scrubbing, enter = Motion.controlsIn(-10.dp), exit = Motion.controlsOut(-6.dp)) { TopAndMiddle(p) }
             AnimatedVisibility(
                 (shown || p.scrubbing) && p.error == null, Modifier.align(Alignment.BottomCenter),
-                enter = Motion.riseIn(), exit = Motion.sinkOut()
+                enter = Motion.controlsIn(14.dp), exit = Motion.controlsOut(10.dp)
             ) { Console(p, full = shown && !p.scrubbing, wide) }
 
             AnimatedVisibility(p.locked && p.lockShown, Modifier.align(Alignment.BottomCenter).safeArea().padding(bottom = 22.dp), enter = Motion.riseIn(), exit = Motion.popOut()) { SlideToUnlock({ p.showLock() }) { p.lock(false) } }
@@ -165,11 +165,6 @@ private fun BalanceSheet(b: Balance) {
     Row(Modifier.padding(top = 2.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.ic_balance), null, Modifier.size(19.dp), tint = Glow)
         Text(s.name, Modifier.weight(1f).padding(start = 10.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (s.linked) Text("SoundPulse", Modifier.clip(CircleShape).background(palette.chip).padding(10.dp, 4.dp), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-    }
-    if (s.offer != 0f) {
-        Text("Use ${balanceText(s.offer)} in SoundPulse too?", Modifier.padding(bottom = 8.dp), color = Color.White, fontSize = 14.sp)
-        ChipRow { Chip("Use it", true) { b.answer(true) }; Chip("No", false) { b.answer(false) } }
     }
     SliderLine("Balance", balanceText(s.db), s.db, -10f..10f, 0f) { b.change(it) }
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("L", color = Color(0xB3FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Bold); Text("R", color = Color(0xB3FFFFFF), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
@@ -352,8 +347,9 @@ private fun SubtitleFrame(p: PlayerActivity) {
 /** Slim column that fills up; past 100 % the extra loudness is drawn in the accent colour. */
 @Composable
 private fun GaugeBar(kind: Gauge, v: Int) {
-    val top = if (kind == Gauge.VOLUME) 200 else 100
-    val fill by animateFloatAsState(v / top.toFloat(), Motion.quick(), label = "gauge")
+    // Volume: the lower half is the phone's own 0 to 100 %, the upper half the booster up to 500 %
+    val share = if (kind != Gauge.VOLUME) v / 100f else if (v <= 100) v / 200f else 0.5f + (v - 100) / (2f * (PlayerActivity.LOUDEST - 100))
+    val fill by animateFloatAsState(share, Motion.quick(), label = "gauge")
     val ink by animateColorAsState(if (v > 100) Glow else Color.White, Motion.quickFade(), label = "ink")
     Column(Modifier.pane(CircleShape).padding(horizontal = 10.dp, vertical = 14.dp).width(34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Rolling("$v", v.toFloat(), ink, 13.sp)
@@ -457,6 +453,8 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
             }
             Panel.SUBTITLES -> {
                 val subs = p.tracks.filter { it.type == TrackType.SUBTITLE }
+                // Out of step with the voices: earlier or later right here, not only under Style
+                if (subs.any { it.selected }) item { SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f, step = { p.changeSubDelay(p.subDelay + it * 100) }) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }; Spacer(Modifier.height(6.dp)) }
                 item { Choice("Off", subs.none { it.selected }) { p.select(TrackType.SUBTITLE, null) } }
                 items(subs) { t -> Choice(t.label, t.selected) { p.select(TrackType.SUBTITLE, t.id) } }
             }
@@ -492,7 +490,10 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                     listOf(15, 30, 45, 60).forEach { m -> Chip("$m min", p.sleep == m) { p.sleepIn(m) } }
                 }
                 Choice("Play the next video automatically", Prefs.autoNext) { Prefs.autoNext = !Prefs.autoNext }
-                Choice("Picture or sound problem?", false, "Try another way to play this video") { p.switchEngine(); p.show(Screen.HIDDEN) }
+                // Rarely needed, so small: the other engine plays files the first one cannot
+                Row(Modifier.padding(top = 6.dp).press(CircleShape, "Play another way") { p.switchEngine(); p.show(Screen.HIDDEN) }.padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_replay), null, Modifier.size(16.dp), tint = Color(0xB3FFFFFF)); Text("Play another way", Modifier.padding(start = 8.dp), color = Color(0xB3FFFFFF), fontSize = 13.sp)
+                }
             }
             Panel.SUB_STYLE -> item {
                 SliderLine("Timing", delayText(p.subDelay), p.subDelay.toFloat(), -5000f..5000f, 0f, step = { p.changeSubDelay(p.subDelay + it * 100) }) { x -> ((x / 100).roundToInt() * 100L).let { if (it != p.subDelay) p.changeSubDelay(it) } }
@@ -612,7 +613,8 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
                         if (axis == 2) {
                             val by = (grip.y - fingers[0].position.y) / span
                             if (right) {
-                                val v = level + (by * 115).roundToInt()
+                                // The booster has four times the range, so it moves four times as fast
+                                val v = level + (by * (if (level >= 100) 460 else 115)).roundToInt()
                                 if (most == 100 && v >= 100 && !stopped) { stopped = true; p.buzz() } else if (v < 97) stopped = false
                                 p.changeVolume(v.coerceAtMost(most))
                             } else p.changeBrightness(level + (by * 130).roundToInt())

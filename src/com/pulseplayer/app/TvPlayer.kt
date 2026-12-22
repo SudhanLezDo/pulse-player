@@ -229,12 +229,12 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
         Line(n.episode?.let { "Episode $it" } ?: n.text, if (path != p.uri && Seen.finished(path)) "Watched" else null, selected = path == p.uri) { p.play(path) }
     }
     Panel.MORE -> listOf(Line("Media details") { p.openInfo() }, Line("Settings") { p.openSettings() }, Line("Speed", speedText(p.speed), step = { p.changeSpeed(p.speed + it * 0.05f) }) { p.changeSpeed(1f) }) + listOf(0 to "Off", -1 to "After this video", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour").map { (m, name) -> Line("Sleep timer: $name", selected = p.sleep == m) { p.sleepIn(m) } } +
-        Line("Picture or sound problem? Try another way to play") { p.switchEngine(); p.show(Screen.HIDDEN) }
+        Line("Play another way") { p.switchEngine(); p.show(Screen.HIDDEN) }
     Panel.BALANCE -> emptyList() // phones and tablets only
     Panel.INFO -> p.info?.flatMap { f -> f.lines.map { (k, v) -> val name = if (k == "Codec" || (k == "Type" && f.title != "File")) f.title else k; if (v.length > 24) Line("$name: $v") else Line(name, v) } } ?: listOf(Line("Reading…"))
     Panel.SUB_STYLE -> subtitleStyleLines { p.subtitleStyleChanged() }
     Panel.AUDIO -> p.tracks.filter { it.type == TrackType.AUDIO }.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.AUDIO, t.id) } } + listOfNotNull(
-        Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 10) }) { p.changeBoost(100) },
+        Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 25) }) { p.changeBoost(100) },
         if (p.audioDelaySupported) Line("Sound timing", delayText(p.audioDelay), step = { p.changeAudioDelay(p.audioDelay + it * 50) }) { p.changeAudioDelay(0) } else null
     )
     Panel.SHAPE -> AspectMode.choices.map { m -> Line(m.label, selected = p.shape == m) { p.changeZoom(Zoom(m)) } } + listOfNotNull(

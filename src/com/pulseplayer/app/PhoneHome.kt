@@ -230,6 +230,8 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
     var sorting by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) PlayerActivity.open(ctx, uri.toString()) }
+    // Back closes the search first instead of leaving the app
+    BackHandler(searching) { searching = false; words = "" }
     val found = remember(d, words, Prefs.sortBy, Prefs.sortDown) {
         Library.sort(if (words.isBlank()) d.videos else d.videos.filter { it.title.contains(words.trim(), true) || it.folder.contains(words.trim(), true) })
     }
@@ -941,6 +943,38 @@ private fun PhoneFolder(dir: File, d: HomeData, refresh: Int, back: () -> Unit, 
     }
 }
 
+/** The choices of one setting. A tap chooses and closes; the seek bar shows what it will look like. */
+@Composable
+private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { leave ->
+    @Composable fun Row1(text: String, on: Boolean, choose: () -> Unit) = Row(
+        Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { choose(); leave() }.background(if (on) Glow.copy(alpha = 0.15f) else Color.Transparent, RoundedCornerShape(16.dp)).padding(14.dp, 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text, Modifier.weight(1f), color = if (on) AccentText else Paper, fontSize = 16.sp)
+        if (on) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(20.dp), tint = AccentText)
+    }
+    when (which) {
+        "Theme" -> themeNames.forEachIndexed { i, n -> Row1(n, Prefs.theme == i) { Prefs.theme = i } }
+        "Accent colour" -> FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) {
+            accents.forEachIndexed { i, a ->
+                val on = Prefs.accent == i
+                val ring by androidx.compose.animation.core.animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
+                Box(Modifier.size(48.dp).press(CircleShape, a.name, 0.85f) { Prefs.accent = i }.border(ring.coerceAtLeast(0.dp), Paper, CircleShape).padding(6.dp).clip(CircleShape).background(if (palette.dark) a.bright else a.deep))
+            }
+        }
+        "Sound language" -> { Row1("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }; ShowStore.soundLanguages.keys.forEach { n -> Row1(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } } }
+        "Seek bar" -> seekStyles.forEachIndexed { i, n ->
+            Column(Modifier.fillMaxWidth().press(RoundedCornerShape(16.dp), depth = 0.97f) { Prefs.seekStyle = i; leave() }.background(if (Prefs.seekStyle == i) Glow.copy(alpha = 0.15f) else Color.Transparent, RoundedCornerShape(16.dp)).padding(14.dp, 10.dp)) {
+                Text(n, color = if (Prefs.seekStyle == i) AccentText else Paper, fontSize = 16.sp)
+                Track(0.42f, false, wave = true, style = i)
+            }
+        }
+        "Double tap skips" -> listOf(5, 10, 15, 30).forEach { s -> Row1("$s seconds", Prefs.seekStep == s) { Prefs.seekStep = s } }
+        "Video decoding" -> decodingNames.forEachIndexed { i, n -> Row1(n, Prefs.engine == i) { Prefs.engine = i } }
+    }
+    if (which == "Accent colour") Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
+}
+
 @Composable
 private fun BackTitle(text: String, back: () -> Unit) = Row(Modifier.padding(8.dp, 8.dp, 20.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
     Box(Modifier.size(48.dp).press(CircleShape, "Back", 0.86f, onClick = back), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_arrow_back), "Back", Modifier.size(24.dp), tint = Paper) }
@@ -953,18 +987,15 @@ private fun BackTitle(text: String, back: () -> Unit) = Row(Modifier.padding(8.d
 private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -> Unit, openButtons: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Each choice is one line with its value; the choices open in a sheet, so the page stays short
+    var pick by remember { mutableStateOf<String?>(null) }
+    pick?.let { which -> PickSheet(which) { pick = null } }
     Page(narrow = true) {
         item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 4.dp)) }
         item {
             Group("Look") {
-                ChipsLine("Theme") { themeNames.forEachIndexed { i, n -> Chip(n, Prefs.theme == i) { Prefs.theme = i } } }
-                ChipsLine("Accent colour") {
-                    accents.forEachIndexed { i, a ->
-                        val on = Prefs.accent == i
-                        val ring by androidx.compose.animation.core.animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
-                        Box(Modifier.size(40.dp).press(CircleShape, a.name, 0.85f) { Prefs.accent = i }.border(ring.coerceAtLeast(0.dp), Paper, CircleShape).padding(5.dp).clip(CircleShape).background(if (palette.dark) a.bright else a.deep))
-                    }
-                }
+                LinkLine("Theme", themeNames[Prefs.theme]) { pick = "Theme" }
+                LinkLine("Accent colour", accent.name) { pick = "Accent colour" }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
                 LinkLine("Subtitle style") { openStyle() }
                 LinkLine("Player buttons") { openButtons() }
@@ -974,14 +1005,10 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
             Group("Playing") {
                 SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
                 SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
-                ChipsLine("Sound language") {
-                    Chip("Video's own", Prefs.soundLanguage.isEmpty()) { Prefs.soundLanguage = "" }
-                    ShowStore.soundLanguages.keys.forEach { n -> Chip(n, Prefs.soundLanguage == n) { Prefs.soundLanguage = n } }
-                }
-                ChipsLine("Seek bar") { seekStyles.forEachIndexed { i, n -> Chip(n, Prefs.seekStyle == i) { Prefs.seekStyle = i } } }
-                Box(Modifier.padding(26.dp, 0.dp, 26.dp, 10.dp)) { Track(0.42f, false, wave = true, style = Prefs.seekStyle) }
-                ChipsLine("Double tap skips") { listOf(5, 10, 15, 30).forEach { s -> Chip("$s s", Prefs.seekStep == s) { Prefs.seekStep = s } } }
-                ChipsLine("Video decoding") { decodingNames.forEachIndexed { i, n -> Chip(n, Prefs.engine == i) { Prefs.engine = i } } }
+                LinkLine("Sound language", Prefs.soundLanguage.ifEmpty { "Video's own" }) { pick = "Sound language" }
+                LinkLine("Seek bar", seekStyles[Prefs.seekStyle]) { pick = "Seek bar" }
+                LinkLine("Double tap skips", "${Prefs.seekStep} s") { pick = "Double tap skips" }
+                LinkLine("Video decoding", decodingNames[Prefs.engine]) { pick = "Video decoding" }
             }
         }
         item {
