@@ -348,6 +348,10 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
     val far = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
     LaunchedEffect(pull.offset) { if (pull.offset <= -far) pull.shown = 1 else if (pull.offset >= far) pull.shown = -1 }
     LaunchedEffect(state.currentPage) { if (state.currentPage != 0 && state.currentPage != recent.lastIndex) pull.shown = 0 }
+    // A film just watched comes first: glide back to the start to show it (the pager kept the old first card in view, so the new one
+    // was hidden on the left)
+    val first = recent.firstOrNull()?.path
+    LaunchedEffect(first) { if (state.currentPage != 0) state.animateScrollToPage(0) }
     Box {
     val hold = LocalHold.current
     val broad = breadth()

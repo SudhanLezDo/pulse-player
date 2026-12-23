@@ -606,13 +606,8 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
 
     // A sound number of its own made mpv's sound start hang on Android 16, so mpv does the balance in its own filter:
     // first down to two channels (with the centre), then the quieter side is turned down. Later changes need no restart of the sound.
-    private var balanced = false
-    override fun setBalance(db: Float): Boolean {
-        val b = if (abs(db) < 0.05f) 0.0 else (1 - Math.pow(10.0, -abs(db) / 20.0)) * kotlin.math.sign(db)
-        if (!balanced) { if (b == 0.0) return true; balanced = true; mpv.command(arrayOf("af", "add", "@pb:lavfi=[aformat=channel_layouts=stereo,stereotools=balance_out=%.4f]".format(Locale.US, b))); return true }
-        mpv.command(arrayOf("af-command", "pb", "balance_out", "%.4f".format(Locale.US, b)))
-        return true
-    }
+    // Not possible: this libmpv's libavfilter has no stereotools (nor pan or volume), and adding the filter left the film silent
+    override fun setBalance(db: Float): Boolean = false
 
     /** Same picture rectangle as ExoPlayer, expressed as mpv's aspect and log2 zoom. */
     // Set only what changes: a new aspect rebuilds the video output (a flick just after the first picture on the TV), the zoom does not

@@ -74,3 +74,6 @@ Android TV / Google TV / phone video player (Kotlin, Compose), package `com.puls
 - Mono has no Vibrancy (hidden on phone and TV).
 - `grabHandle` consumes the press when it takes it: the player's swipe-to-seek only checks whether the press was taken, and both moved the film in turn (the seek bar shook and the picture flicked). Drags go from the grabbed fraction. Player times use tabular digits and a fixed least width, so the bar never resizes while dragging.
 - Phone opening: `R.anim.player_grow` (zoom from 82 % with a fade, 320 ms); `makeScaleUpAnimation` showed nothing on the emulator.
+- mpv sound balance is impossible: this libmpv's libavfilter has no audio filters (no stereotools, pan or volume). Adding the balance filter silenced films with headphones on Plays everything (0.7.9 fix): `MpvEngine.setBalance` does nothing and Sound balance is hidden while `onMpv`.
+- Phone Continue watching glides back to the first card when a different film becomes first (the pager kept the old first card in view).
+- Player controls keep clear of the camera only on a side whose cutout reaches the top or bottom fifth (`safeArea`); a centred front camera no longer pushes the left controls inwards.

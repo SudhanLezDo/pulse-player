@@ -1,7 +1,7 @@
 {
-  "versionCode": 37,
-  "versionName": "0.7.8",
+  "versionCode": 38,
+  "versionName": "0.7.9",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "d7dcac675961248789c5ebee7945c8e6166d2028f1061a5171862f6f2e06e548",
-  "notes": "Volume boost limit in Settings (Off to 500%). The seek bar no longer shakes while dragging. Films zoom in when they open. Mono hides Vibrancy."
+  "sha256": "924893a89b2393f5230cbd4f05643ca29ee569f06c4eedbc7223af9fbe57d384",
+  "notes": "Sound with headphones on Plays everything is fixed. Continue watching shows the film you just watched first. Player controls reach the screen edge on both sides."
 }

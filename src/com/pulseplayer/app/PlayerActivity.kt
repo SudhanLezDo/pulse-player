@@ -63,6 +63,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     var audioDelaySupported by mutableStateOf(false)
     var speed by mutableStateOf(1f); private set
     var boost by mutableIntStateOf(100); private set
+    /** The film plays in mpv (Plays everything, or handed over): no sound balance there. */
+    var onMpv by mutableStateOf(false); private set
     var subDelay by mutableLongStateOf(0L); private set
     var audioDelay by mutableLongStateOf(0L); private set
     var message by mutableStateOf<String?>(null)
@@ -262,7 +264,10 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         engine = e
         cover.animate().cancel(); cover.alpha = 1f; covered = true
         if (inBackground) e.setVideoEnabled(false)
-        if (mpv) balance?.own = { db -> engine === e && e.setBalance(db) }
+        // mpv here has no balance filter (its sound library is a small build): asking for one silenced the film (headphones with a saved
+        // balance on Plays everything). So mpv never gets one, and Sound balance is hidden while it plays
+        onMpv = mpv
+        if (mpv) balance?.own = { false }
         frost.follow(e, keep = turn != null)
         audioDelaySupported = e.supportsAudioDelay
         e.open(uri, at, Library.subtitlesFor(this, uri).sortedByDescending { it == newSubtitle })

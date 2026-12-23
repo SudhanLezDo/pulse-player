@@ -137,7 +137,25 @@ fun PhonePlayer(p: PlayerActivity) {
     }
 }
 
-@Composable private fun Modifier.safeArea() = windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.systemBarsIgnoringVisibilityCompat()))
+/**
+ * Clear of the camera only where it really is. In landscape a front camera sits in the middle of a side, while the controls are at the
+ * top and bottom corners: keeping the whole side clear pushed the left controls inwards (the user asked why they were not at the edge
+ * like the right ones). A side is kept clear only when its camera reaches into the top or bottom fifth, where the controls are.
+ */
+@Composable private fun Modifier.safeArea(): Modifier {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val cut = WindowInsets.displayCutout
+    val size = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize // read here, so a turn of the screen asks again
+    val sides = run {
+        val c = view.rootWindowInsets?.displayCutout ?: return@run WindowInsetsSides.Vertical
+        val h = size.height.coerceAtLeast(1); val w = size.width
+        fun near(r: android.graphics.Rect) = r.top < h / 5 || r.bottom > h - h / 5
+        var keep = WindowInsetsSides.Vertical
+        c.boundingRects.forEach { r -> if (near(r)) { if (r.left <= 0) keep += WindowInsetsSides.Left; if (r.right >= w) keep += WindowInsetsSides.Right } }
+        keep
+    }
+    return windowInsetsPadding(cut.only(sides).union(WindowInsets.systemBarsIgnoringVisibilityCompat()))
+}
 /** The bars are hidden while a video plays, but a swipe shows them: keep clear of the gesture strip only. */
 @Composable private fun WindowInsets.Companion.systemBarsIgnoringVisibilityCompat(): WindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 8.dp)
 
@@ -296,7 +314,7 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
 }
 
 /** Buttons that make no sense right now (no other episode, no small window) are left out. */
-private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; Control.BALANCE -> p.balance != null; else -> true }
+private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; Control.BALANCE -> p.balance != null && !p.onMpv; else -> true }
 private fun act(p: PlayerActivity, c: Control) = when (c) {
     Control.QUEUE -> p.openPanel(Panel.QUEUE)
     Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
