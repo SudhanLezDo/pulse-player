@@ -1,7 +1,7 @@
 {
-  "versionCode": 38,
-  "versionName": "0.7.9",
+  "versionCode": 39,
+  "versionName": "0.8.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "924893a89b2393f5230cbd4f05643ca29ee569f06c4eedbc7223af9fbe57d384",
-  "notes": "Sound with headphones on Plays everything is fixed. Continue watching shows the film you just watched first. Player controls reach the screen edge on both sides."
+  "sha256": "4aa4e325e75506c1704bd2da05b3e62bd2a115c7ac9f3d4a6ace980818f62dba",
+  "notes": "Glass navigation bar (Settings › Look). Wallpaper colours as an accent. IMDb rating in Media details. Clock in the player. Mono buttons show in light mode. The player shows only the title."
 }

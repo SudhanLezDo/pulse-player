@@ -73,6 +73,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -166,7 +170,11 @@ fun PhoneHome(refresh: Int) {
             SoftEdge(page, top = true)
             SoftEdge(page, top = false, Modifier.align(Alignment.BottomCenter))
             // The navigation bar of the Pulse apps: 64dp floating pill, 56 x 32 indicator, label below
-            Row(
+            // Settings > Liquid glass: the glass bar with a magnifying lens (like Telegram); otherwise the Material 3 Expressive one
+            if (Prefs.liquidGlass) LiquidBar(page, ink, Tab.entries.size, tab.ordinal,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = barGap() - 5.dp).width(300.dp).height(LIQUID_BAR_HEIGHT),
+                onSelect = { path.clear(); style = 0; tab = Tab.entries[it] }) { i, lens -> LiquidItem(Tab.entries[i], lens, i == tab.ordinal) { path.clear(); style = 0; tab = Tab.entries[i] } }
+            else Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = barGap()).width(288.dp).height(64.dp)
                     .pane(CircleShape).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically
             ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { path.clear(); style = 0; tab = t } } }
@@ -177,6 +185,19 @@ fun PhoneHome(refresh: Int) {
 /** Clear of the gesture pill on every phone. Its area differs a lot, and some phones report hardly any. */
 @Composable
 private fun barGap(): androidx.compose.ui.unit.Dp = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 6.dp, 22.dp)
+
+/** A tab of the liquid glass bar: plain on the bar, in the accent colour inside the lens. */
+@Composable
+private fun LiquidItem(t: Tab, inLens: Boolean, chosen: Boolean, choose: () -> Unit) {
+    val ink = if (inLens) (if (palette.dark) Glow else AccentText) else Paper.copy(alpha = 0.82f)
+    Column(
+        Modifier.semantics(mergeDescendants = true) { role = Role.Tab; selected = chosen; onClick { choose(); true } },
+        Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
+    ) {
+        Icon(painterResource(t.icon), null, Modifier.size(if (inLens) 26.dp else 24.dp), tint = ink)
+        Text(t.label, color = ink, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (inLens) FontWeight.Bold else FontWeight.Medium)
+    }
+}
 
 @Composable
 private fun NavItem(t: Tab, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -375,9 +396,9 @@ private fun Continue(recent: List<ResumeEntry>, byPath: Map<String, VideoItem>) 
                     Text(name.title, color = Paper, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(episodeText(name), "${longTime(r.dur - r.pos)} left").joinToString("  ·  "), Modifier.padding(top = 2.dp), color = Quiet, fontSize = 14.sp)
                 }
-                Row(Modifier.clip(CircleShape).background(Glow).padding(14.dp, 10.dp, 18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(22.dp), tint = OnGlow)
-                    Text("Resume", Modifier.padding(start = 4.dp), color = OnGlow, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.clip(CircleShape).background(Fill).padding(14.dp, 10.dp, 18.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(22.dp), tint = OnFill)
+                    Text("Resume", Modifier.padding(start = 4.dp), color = OnFill, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -644,9 +665,9 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
                 Text(s.title, color = Paper, fontSize = 32.sp, lineHeight = 35.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp)
                 Text(listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, longTime(s.episodes.sumOf { it.duration }), sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Modifier.padding(top = 5.dp), color = Quiet, fontSize = 14.sp)
                 AnimatedVisibility(film != null) { film?.let { FilmFacts(it, Modifier.padding(top = 12.dp).widthIn(max = 760.dp)) } }
-                Row(Modifier.padding(top = 16.dp).widthIn(max = 420.dp).fillMaxWidth().press(CircleShape, onClick = open).background(Glow).padding(vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(24.dp), tint = OnGlow)
-                    Text((if (Resume.get(next.path) != null) "Resume " else "Play ") + (episodeText(next.name) ?: ""), Modifier.padding(start = 6.dp), color = OnGlow, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.padding(top = 16.dp).widthIn(max = 420.dp).fillMaxWidth().press(CircleShape, onClick = open).background(Fill).padding(vertical = 14.dp), Arrangement.Center, Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.size(24.dp), tint = OnFill)
+                    Text((if (Resume.get(next.path) != null) "Resume " else "Play ") + (episodeText(next.name) ?: ""), Modifier.padding(start = 6.dp), color = OnFill, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -690,7 +711,7 @@ fun FilmFacts(f: Film, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().animateContentSize(Motion.normal())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (f.rating.isNotEmpty()) {
-                Icon(painterResource(R.drawable.ic_star), null, Modifier.size(19.dp), tint = Glow)
+                Icon(painterResource(R.drawable.ic_star), null, Modifier.size(19.dp), tint = Fill)
                 Text(f.rating, Modifier.padding(start = 4.dp), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("IMDb", Modifier.padding(start = 5.dp, end = 12.dp), color = Quiet, fontSize = 13.sp)
             }
@@ -948,10 +969,10 @@ private fun UpdatePill(onClick: () -> Unit) {
     val p by animateFloatAsState(Update.progress, Motion.slow(), label = "download")
     val loading = Update.progress > 0f
     // Only a small round button with the arrow: with a word in it, it squeezed the logo and name on narrow phones. The popup says the rest.
-    Box(Modifier.padding(horizontal = 4.dp).size(38.dp).press(CircleShape, "Update to version ${Update.available?.name}", 0.86f, onClick = onClick).background(Glow, CircleShape), contentAlignment = Alignment.Center) {
+    Box(Modifier.padding(horizontal = 4.dp).size(38.dp).press(CircleShape, "Update to version ${Update.available?.name}", 0.86f, onClick = onClick).background(Fill, CircleShape), contentAlignment = Alignment.Center) {
         androidx.compose.animation.AnimatedContent(loading, label = "pill") { busy ->
-            if (busy) androidx.compose.material3.CircularWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(24.dp), color = OnGlow, trackColor = OnGlow.copy(alpha = 0.25f))
-            else Icon(painterResource(R.drawable.ic_arrow_downward), null, Modifier.size(20.dp), tint = OnGlow)
+            if (busy) androidx.compose.material3.CircularWavyProgressIndicator({ p.coerceIn(0f, 1f) }, Modifier.size(24.dp), color = OnFill, trackColor = OnFill.copy(alpha = 0.25f))
+            else Icon(painterResource(R.drawable.ic_arrow_downward), null, Modifier.size(20.dp), tint = OnFill)
         }
     }
 }
@@ -1179,6 +1200,8 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
                   // A pick applies at once and the sheet stays open, so Vibrancy below can tune it; Done closes it
                   AccentSwatch(a.name, fill, Prefs.accent == i, ring = a.name == "Mono") { Prefs.accent = i }
               }
+              // Material You: the colours of the wallpaper (the user missed the dynamic colour option)
+              if (wallpaperPossible) AccentSwatch("Wallpaper colours", remember { wallpaperAccent().let { w -> androidx.compose.ui.graphics.Brush.linearGradient(0.5f to (w.swatch ?: w.deep), 0.5f to w.soft) } }, Prefs.accent == WALLPAPER_ACCENT) { Prefs.accent = WALLPAPER_ACCENT }
               AccentSwatch("Your own colour", androidx.compose.ui.graphics.Brush.sweepGradient(Tones.rainbow), Prefs.accent == OWN_ACCENT) { Prefs.accent = OWN_ACCENT }
           }
           // Mono has no colour to make calmer or brighter: no Vibrancy for it
@@ -1189,7 +1212,7 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
               Text("Vibrancy", Modifier.weight(1f), color = Paper, fontSize = 16.sp)
               Text(vibrancyName(v), color = Quiet, fontSize = 14.sp)
           }
-          val base = if (Prefs.accent == OWN_ACCENT) Tones.own(AccentLive.hue ?: Prefs.ownHue) else accents[Prefs.accent.coerceIn(accents.indices)]
+          val base = if (Prefs.accent == OWN_ACCENT) Tones.own(AccentLive.hue ?: Prefs.ownHue) else if (Prefs.accent == WALLPAPER_ACCENT) wallpaperAccent() else accents[Prefs.accent.coerceIn(accents.indices)]
           val ends = remember(base, dark) { listOf(shown(Tones.vivid(base, 0f)), shown(base), shown(Tones.vivid(base, 1f))) }
           // 18 dp more at the sides: the sheet is its own window, so only distance keeps Android's back gesture off the handle
           ColourSlider(v / 100f, androidx.compose.ui.graphics.Brush.horizontalGradient(ends), Glow, "Vibrancy", Modifier.padding(horizontal = 18.dp),
@@ -1254,14 +1277,14 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         if (uri != null) { val wrong = SettingsBackup.import(ctx, uri); if (wrong == null) SettingsBackup.restart(ctx) else backupNote = wrong }
     }
     Page(narrow = true) {
-        item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 0.dp)) }
-        item { Text("Pulse Player ${BuildConfig.VERSION_NAME}", Modifier.padding(20.dp, 0.dp, 20.dp, 4.dp), color = Quiet, fontSize = 13.sp) }
+        item { Title("Settings", Modifier.padding(20.dp, 8.dp, 20.dp, 4.dp)) }
         item {
             Group("Look") {
                 LinkLine("Theme", themeNames[Prefs.theme]) { pick = "Theme" }
                 LinkLine("Accent colour", accentName) { pick = "Accent colour" }
                 LinkLine("App icon", remember(pick) { AppIcon.current(ctx).name }) { pick = "App icon" }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
+                SwitchLine("Glass navigation bar", Prefs.liquidGlass) { Prefs.liquidGlass = it }
                 LinkLine("Subtitle style") { openStyle() }
                 LinkLine("Player buttons") { openButtons() }
             }
@@ -1269,6 +1292,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Playing") {
                 SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
+                SwitchLine("Clock in the player", Prefs.playerClock) { Prefs.playerClock = it }
                 SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
                 LinkLine("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }) { pick = "Preferred audio language" }
                 LinkLine("Seek bar", seekStyles[Prefs.seekStyle]) { pick = "Seek bar" }

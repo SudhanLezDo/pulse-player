@@ -266,10 +266,12 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
             val name = remember(title) { VideoName.parse(title) }
             Column(Modifier.fillMaxWidth()) {
                 Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val detail = listOfNotNull(episodeText(name), if (p.list.size > 1) "$number of ${p.list.size}" else null).joinToString("  ·  ")
+                // Only the title (and the episode): the "2 of 4" count is gone (the user found it confusing)
+                val detail = episodeText(name).orEmpty()
                 if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
             }
         }
+        if (Prefs.playerClock) Text(clockNow(), Modifier.padding(horizontal = 8.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
         Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
     }
@@ -394,8 +396,8 @@ fun Chip(text: String, selected: Boolean, font: FontFamily? = null, onClick: () 
     val t by animateFloatAsState(if (down) 1.2f else if (selected) 0.8f else 0f, Motion.quick(), label = "shape")
     val size by animateFloatAsState(if (down) 0.93f else 1f, Motion.quick(), label = "size")
     val side by animateDpAsState(if (selected) 18.dp else 15.dp, Motion.quick(), label = "side")
-    val back by animateColorAsState(if (selected) Glow else palette.chip, Motion.fade(), label = "back")
-    val ink by animateColorAsState(if (selected) OnGlow else Paper, Motion.fade(), label = "ink")
+    val back by animateColorAsState(if (selected) Fill else palette.chip, Motion.fade(), label = "back")
+    val ink by animateColorAsState(if (selected) OnFill else Paper, Motion.fade(), label = "ink")
     val shape = Morph(CircleShape, t)
     Text(
         text, Modifier.graphicsLayer { scaleX = size; scaleY = size }.onFocusChanged { focused = it.isFocused }.border(2.5.dp, if (focused) Paper else Color.Transparent, shape)
@@ -492,7 +494,14 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 }
             }
             Panel.BALANCE -> item { p.balance?.let { BalanceSheet(it) } }
-            Panel.INFO -> item { DetailsList(p.uri, Color.White, Color(0xB3FFFFFF)) }
+            Panel.INFO -> item {
+                Column {
+                    // IMDb rating, year, genres and story on top, when ratings are switched on (the user's wish)
+                    val n = remember(p.title) { VideoName.parse(p.title) }
+                    rememberFilm(n.title, n.year, n.episode != null)?.let { FilmFacts(it, Modifier.padding(bottom = 14.dp)) }
+                    DetailsList(p.uri, Color.White, Color(0xB3FFFFFF))
+                }
+            }
             Panel.MORE -> item {
                 // Buttons that were moved out of the player; speed and sleep timer are below anyway
                 val rest = Layout.of(Zone.MENU).filter { it != Control.SPEED && it != Control.SLEEP && usable(p, it) }

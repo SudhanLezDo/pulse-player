@@ -803,6 +803,7 @@ private fun TvOptions(go: (Place) -> Unit) {
                         OptionRow("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, f, { tongue(it) }) { choose = TvChoice("Preferred audio language", tongues.map { it.ifEmpty { "Video's own" } }, tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0)) { Prefs.soundLanguage = tongues[it] } }
                         OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { val s = listOf(5, 10, 15, 20, 30, 45, 60); choose = TvChoice("Skip with left and right", s.map { "$it seconds" }, s.indexOf(Prefs.seekStep).coerceAtLeast(0)) { Prefs.seekStep = s[it] } }
                         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
+                        OptionRow("Clock in the player", onOff(Prefs.playerClock), false) { Prefs.playerClock = !Prefs.playerClock }
                         OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
                         OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { choose = TvChoice("Video decoding", decodingNames, Prefs.engine) { Prefs.engine = it } }
                         if (rates > 1) OptionRow("Match the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }

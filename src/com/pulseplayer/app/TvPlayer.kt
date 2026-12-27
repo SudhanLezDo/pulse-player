@@ -108,7 +108,7 @@ private fun TvControls(p: PlayerActivity) {
             else {
                 val n = remember(p.title) { VideoName.parse(p.title) }
                 Text(n.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val about = listOfNotNull(episodeText(n), if (p.list.size > 1) "${p.number} of ${p.list.size}" else null)
+                val about = listOfNotNull(episodeText(n), if (Prefs.playerClock) clockNow() else null)
                 val end = if (p.duration > 0) android.text.format.DateFormat.getTimeFormat(p).format(System.currentTimeMillis() + ((p.duration - p.position) / p.speed).toLong()) else null
                 if (end != null) Text((about + "Ends at $end").joinToString("  ·  "), color = Color(0xB3FFFFFF), fontSize = 13.sp)
             }
@@ -234,7 +234,7 @@ private fun lines(p: PlayerActivity): List<Line> = when (p.panel) {
     Panel.MORE -> listOf(Line("Media details") { p.openInfo() }, Line("Settings") { p.openSettings() }, Line("Speed", speedText(p.speed), step = { p.changeSpeed(p.speed + it * 0.05f) }) { p.changeSpeed(1f) }) + listOf(0 to "Off", -1 to "After this video", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour").map { (m, name) -> Line("Sleep timer: $name", selected = p.sleep == m) { p.sleepIn(m) } } +
         Line("Play another way") { p.switchEngine(); p.show(Screen.HIDDEN) }
     Panel.BALANCE -> emptyList() // phones and tablets only
-    Panel.INFO -> p.info?.flatMap { f -> f.lines.map { (k, v) -> val name = if (k == "Codec" || (k == "Type" && f.title != "File")) f.title else k; if (v.length > 24) Line("$name: $v") else Line(name, v) } } ?: listOf(Line("Reading…"))
+    Panel.INFO -> VideoName.parse(p.title).let { n -> FilmInfo.peek(n.title, n.year, n.episode != null)?.takeIf { Prefs.filmInfo && it.rating.isNotEmpty() }?.let { listOf(Line("IMDb", it.rating)) } ?: emptyList() } + (p.info?.flatMap { f -> f.lines.map { (k, v) -> val name = if (k == "Codec" || (k == "Type" && f.title != "File")) f.title else k; if (v.length > 24) Line("$name: $v") else Line(name, v) } } ?: listOf(Line("Reading…")))
     Panel.SUB_STYLE -> subtitleStyleLines { p.subtitleStyleChanged() }
     Panel.AUDIO -> p.tracks.filter { it.type == TrackType.AUDIO }.map { t -> Line(t.label, selected = t.selected) { p.select(TrackType.AUDIO, t.id) } } + listOfNotNull(
         Line("Volume boost", "${p.boost}%", step = { p.changeBoost(p.boost + it * 25) }) { p.changeBoost(100) },

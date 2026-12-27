@@ -17,6 +17,7 @@ import kotlin.reflect.KProperty
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        appContext = this
         Prefs.sp = getSharedPreferences("settings", MODE_PRIVATE)
         migrateAccent()
         Resume.sp = getSharedPreferences("resume", MODE_PRIVATE)
@@ -106,6 +107,8 @@ object Prefs {
     var ownHue by Pref("ownHue", 30)            // hue in degrees of "Your own colour" (accent = OWN_ACCENT)
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
+    var playerClock by Pref("playerClock", false) // the time of day in the player
+    var liquidGlass by Pref("liquidGlass", false) // the bottom bar in liquid glass (like Telegram) instead of Material 3 Expressive
     var updateAsked by Pref("updateAsked", "")    // the version the update popup was shown for (it asks once per version)
     var seekStyle by Pref("seekStyle", 0)        // see seekStyles in Look.kt
     var soundLanguage by Pref("soundLanguage", "Tamil") // sound track chosen first when a video has it; "" = the video's own choice

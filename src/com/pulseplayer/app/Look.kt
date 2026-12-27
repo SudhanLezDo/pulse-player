@@ -136,7 +136,8 @@ val accents: List<Accent> by lazy {
     listOf("Orange" to 0xFFF57C00, "Red" to 0xFFE53935, "Pink" to 0xFFD81B60, "Purple" to 0xFF8E24AA, "Blue" to 0xFF1E88E5,
         "Sky" to 0xFF039BE5, "Teal" to 0xFF00897B, "Green" to 0xFF43A047, "Lime" to 0xFF7CB342, "Gold" to 0xFFFFB300)
         .map { (name, argb) -> Tones.seeded(name, Color(argb.toInt())) } +
-        Accent("Mono", Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFF202124), Color(0xFF3C3C3C), Color(0xFFF1F1F1)) // black on light pages, white on dark
+        // black on light pages, white on dark. Its light-page button grey is tone 89 like the other colours' (F1F1F1 vanished on white)
+        Accent("Mono", Color(0xFFFFFFFF), Color(0xFF000000), Color(0xFF202124), Color(0xFF3C3C3C), Color(0xFFE0E0E0))
 }
 /** Accents before 0.7.6 (22 of them) mapped to the nearest of the short list. */
 private val oldAccents = intArrayOf(0, 4, 6, 7, 9, 1, 2, 3, 1, 1, 0, 9, 9, 8, 7, 6, 5, 4, 4, 2, 2, 10)
@@ -148,6 +149,19 @@ fun migrateAccent() {
 }
 /** Prefs.accent for "Your own colour": its hue is Prefs.ownHue. */
 const val OWN_ACCENT = -1
+/** Prefs.accent for the wallpaper's colours (Android 12 and later), like Material You. */
+const val WALLPAPER_ACCENT = -2
+val wallpaperPossible get() = android.os.Build.VERSION.SDK_INT >= 31
+/** Set in App.onCreate: the wallpaper colours are read from the system. */
+lateinit var appContext: android.content.Context
+/** The wallpaper's accent in the tones the app uses (the system already makes them as Material tones). */
+fun wallpaperAccent(): Accent {
+    if (!wallpaperPossible) return accents[0]
+    val r = appContext.resources
+    fun c(id: Int) = Color(r.getColor(id, null))
+    return Accent("Wallpaper colours", c(android.R.color.system_accent1_200), c(android.R.color.system_accent1_900), c(android.R.color.system_accent1_600),
+        c(android.R.color.system_accent1_700), c(android.R.color.system_accent1_100), c(android.R.color.system_accent1_500))
+}
 /** What a slider shows while it is dragged, before it is saved (the whole app follows it live). */
 object AccentLive { var vivid by mutableStateOf<Int?>(null); var hue by mutableStateOf<Int?>(null) }
 private var madeKey: Triple<Int, Int, Int>? = null; private var made: Accent? = null
@@ -156,10 +170,10 @@ val accent: Accent get() {
     val i = Prefs.accent; val v = AccentLive.vivid ?: Prefs.vivid; val h = AccentLive.hue ?: Prefs.ownHue
     val key = Triple(i, v, if (i == OWN_ACCENT) h else 0)
     made?.let { if (key == madeKey) return it }
-    val base = if (i == OWN_ACCENT) Tones.own(h) else accents[i.coerceIn(accents.indices)]
+    val base = if (i == OWN_ACCENT) Tones.own(h) else if (i == WALLPAPER_ACCENT) wallpaperAccent() else accents[i.coerceIn(accents.indices)]
     return (if (v == 50) base else Tones.vivid(base, v / 100f)).also { madeKey = key; made = it }
 }
-val accentName: String get() = if (Prefs.accent == OWN_ACCENT) "Your own colour" else accent.name
+val accentName: String get() = when (Prefs.accent) { OWN_ACCENT -> "Your own colour"; WALLPAPER_ACCENT -> "Wallpaper colours"; else -> accent.name }
 
 /** Colours by brightness and colourfulness (OKLab), so a calmer or a more vivid accent stays exactly as bright and as readable. */
 object Tones {
@@ -225,6 +239,17 @@ fun ColourSlider(value: Float, bar: androidx.compose.ui.graphics.Brush, knob: Co
 
 val Glow: Color get() = accent.bright
 val OnGlow: Color get() = accent.onBright
+/** The time of day as the phone shows it (12 or 24 hours), new at every minute. */
+@Composable
+fun clockNow(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun now() = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date())
+    val t by androidx.compose.runtime.produceState(now()) { while (true) { kotlinx.coroutines.delay(60_000 - System.currentTimeMillis() % 60_000 + 50); value = now() } }
+    return t
+}
+/** A filled button on the page itself. Mono on a light page is black with white on it (its bright face is white and vanished there). */
+val Fill: Color @Composable get() = if (!palette.dark && accent.name == "Mono") Color(0xFF111111) else Glow
+val OnFill: Color @Composable get() = if (!palette.dark && accent.name == "Mono") Color.White else OnGlow
 
 val themeNames = listOf("System", "Light", "Dark")
 /** TVs often report "light" although their own menus are dark, so there "System" means dark. */
