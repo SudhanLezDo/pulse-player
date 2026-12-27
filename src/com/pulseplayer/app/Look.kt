@@ -167,13 +167,15 @@ object AccentLive { var vivid by mutableStateOf<Int?>(null); var hue by mutableS
 private var madeKey: Triple<Int, Int, Int>? = null; private var made: Accent? = null
 /** The chosen colour, made calmer or more vivid by Prefs.vivid (50 = as designed). */
 val accent: Accent get() {
-    val i = Prefs.accent; val v = AccentLive.vivid ?: Prefs.vivid; val h = AccentLive.hue ?: Prefs.ownHue
+    // Dynamic colour on: the wallpaper's colours, whatever accent is chosen underneath (picking one turns it off)
+    val i = if (Prefs.dynamic && wallpaperPossible) WALLPAPER_ACCENT else Prefs.accent; val v = AccentLive.vivid ?: Prefs.vivid; val h = AccentLive.hue ?: Prefs.ownHue
     val key = Triple(i, v, if (i == OWN_ACCENT) h else 0)
     made?.let { if (key == madeKey) return it }
     val base = if (i == OWN_ACCENT) Tones.own(h) else if (i == WALLPAPER_ACCENT) wallpaperAccent() else accents[i.coerceIn(accents.indices)]
     return (if (v == 50) base else Tones.vivid(base, v / 100f)).also { madeKey = key; made = it }
 }
-val accentName: String get() = when (Prefs.accent) { OWN_ACCENT -> "Your own colour"; WALLPAPER_ACCENT -> "Wallpaper colours"; else -> accent.name }
+/** The accent chosen in the sheet (also while Dynamic colour hides it). */
+val accentName: String get() = when (Prefs.accent) { OWN_ACCENT -> "Your own colour"; WALLPAPER_ACCENT -> "Wallpaper colours"; else -> accents[Prefs.accent.coerceIn(accents.indices)].name }
 
 /** Colours by brightness and colourfulness (OKLab), so a calmer or a more vivid accent stays exactly as bright and as readable. */
 object Tones {
@@ -204,7 +206,16 @@ object Tones {
         return srgb(ok(l, a * lo, b * lo))
     }
     /** [v] 0 calm … 0.5 as designed … 1 vivid. */
-    fun vivid(a: Accent, v: Float): Accent { val k = 0.35f + v * 1.3f; return Accent(a.name, scale(a.bright, k), a.onBright, scale(a.deep, k), scale(a.box, k), scale(a.soft, k), a.swatch?.let { scale(it, k) }) }
+    fun vivid(a: Accent, v: Float): Accent {
+        val k = 0.35f + v * 1.3f
+        // A light tone can hardly get more colourful, so above the middle the bright face (Resume, seek bars, New, handles) also moves
+        // towards the colour itself: at the top it is the full colour, with white on it when it gets dark enough
+        val toward = ((v - 0.5f) * 2f).coerceIn(0f, 1f)
+        val full = a.swatch ?: androidx.compose.ui.graphics.lerp(a.bright, a.deep, 0.5f)
+        val bright = if (toward > 0f) androidx.compose.ui.graphics.lerp(scale(a.bright, k), scale(full, k), toward * 0.9f) else scale(a.bright, k)
+        val on = if (toward > 0f && bright.luminance() < 0.36f) Color.White else a.onBright
+        return Accent(a.name, bright, on, scale(a.deep, k), scale(a.box, k), scale(a.soft, k), a.swatch?.let { scale(it, k) })
+    }
     /** The hue bar: 13 steps round the wheel, in the bright tone. */
     val rainbow by lazy { List(13) { hueColour(it * 30) } }
     fun hueColour(degrees: Int) = tone((degrees * Math.PI / 180).toFloat(), 0.16f, 72)

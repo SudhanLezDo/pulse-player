@@ -1,7 +1,7 @@
 {
-  "versionCode": 39,
-  "versionName": "0.8.0",
+  "versionCode": 40,
+  "versionName": "0.8.1",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "4aa4e325e75506c1704bd2da05b3e62bd2a115c7ac9f3d4a6ace980818f62dba",
-  "notes": "Glass navigation bar (Settings › Look). Wallpaper colours as an accent. IMDb rating in Media details. Clock in the player. Mono buttons show in light mode. The player shows only the title."
+  "sha256": "a0c7b5ec54233b75b5e1092083538f09ecc3e810142c468c7908ba769f03e146",
+  "notes": "Dynamic colour is its own switch. The glass bar lens fits inside the bar, and both bars can be dragged. Clock is a player button. Full colour at max Vibrancy. Changing the app icon reopens the app."
 }

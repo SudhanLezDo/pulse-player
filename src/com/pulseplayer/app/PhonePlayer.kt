@@ -1,5 +1,7 @@
 package com.pulseplayer.app
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -271,7 +273,6 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
                 if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
             }
         }
-        if (Prefs.playerClock) Text(clockNow(), Modifier.padding(horizontal = 8.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
         Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
     }
@@ -318,6 +319,7 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
 /** Buttons that make no sense right now (no other episode, no small window) are left out. */
 private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; Control.BALANCE -> p.balance != null && !p.onMpv; else -> true }
 private fun act(p: PlayerActivity, c: Control) = when (c) {
+    Control.CLOCK -> Unit
     Control.QUEUE -> p.openPanel(Panel.QUEUE)
     Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
     Control.SUB_STYLE -> p.openPanel(Panel.SUB_STYLE)
@@ -334,6 +336,7 @@ private fun act(p: PlayerActivity, c: Control) = when (c) {
 @Composable
 private fun ControlButton(p: PlayerActivity, c: Control, round: Boolean) {
     if (!usable(p, c)) return
+    if (c == Control.CLOCK) { Text(clockNow(), Modifier.padding(horizontal = 8.dp).semantics { contentDescription = "Time" }, color = Color.White, fontSize = if (round) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold); return }
     if (round) Round { Tap(c.icon, c.label, size = 19.dp) { act(p, c) } } else Tap(c.icon, c.label) { act(p, c) }
 }
 
@@ -504,7 +507,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
             }
             Panel.MORE -> item {
                 // Buttons that were moved out of the player; speed and sleep timer are below anyway
-                val rest = Layout.of(Zone.MENU).filter { it != Control.SPEED && it != Control.SLEEP && usable(p, it) }
+                val rest = Layout.of(Zone.MENU).filter { it != Control.SPEED && it != Control.SLEEP && it != Control.CLOCK && usable(p, it) }
                 if (rest.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                     rest.forEach { c ->
                         Row(Modifier.press(CircleShape, c.label) { act(p, c) }.background(palette.chip).padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {

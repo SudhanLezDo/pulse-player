@@ -165,9 +165,12 @@ fun LiquidBar(page: GraphicsLayer, back: Color, count: Int, selected: Int, modif
     val chosenNow by androidx.compose.runtime.rememberUpdatedState(selected)
     val choose by androidx.compose.runtime.rememberUpdatedState(onSelect)
     BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
-        val barH = maxHeight - 10.dp // the lens stands out 5 dp above and below
+        // The lens sits inside the bar with the same margin all round (the user found a lens bigger than the bar poorly done)
+        val barH = maxHeight
+        val inset = 4.dp
         val slot = maxWidth / count
-        val lensW = minOf(slot + 8.dp, barH + 22.dp) // nearly round, like Telegram's lens
+        val lensW = slot - inset * 2
+        val lensH = barH - inset * 2
         val slotPx = with(density) { slot.toPx() }
         // Where the lens is, in tabs (0 = first); follows a drag, then springs to the nearest tab
         val pos = remember { Animatable(selected.toFloat()) }
@@ -183,10 +186,10 @@ fun LiquidBar(page: GraphicsLayer, back: Color, count: Int, selected: Int, modif
                 stretch += ((v * 3.2f).coerceAtMost(0.28f) - stretch) * 0.35f
             }
         }
-        val grow by animateFloatAsState(if (held) 1.08f else 1f, Motion.quick(), label = "lens")
+        val grow by animateFloatAsState(if (held) 1.04f else 1f, Motion.quick(), label = "lens")
         // The bar itself
         Box(
-            Modifier.padding(vertical = 5.dp).fillMaxSize().onGloballyPositioned { at = it.positionInRoot() }
+            Modifier.fillMaxSize().onGloballyPositioned { at = it.positionInRoot() }
                 .graphicsLayer { shadowElevation = 10.dp.toPx(); shape = CircleShape; clip = true; ambientShadowColor = Color.Black.copy(alpha = if (dark) 0.3f else 0.12f); spotShadowColor = Color.Black.copy(alpha = if (dark) 0.3f else 0.14f) }
                 .drawBehind {
                     val px = IntSize(size.width.roundToInt(), size.height.roundToInt())
@@ -219,16 +222,17 @@ fun LiquidBar(page: GraphicsLayer, back: Color, count: Int, selected: Int, modif
         }
         // The lens over the chosen tab: clear glass that magnifies, with the tab in the accent colour
         // Never past the ends of the bar
-        val x = (with(density) { (slotPx * pos.value).toDp() } + (slot - lensW) / 2).coerceIn(0.dp, maxWidth - lensW)
+        val x = (with(density) { (slotPx * pos.value).toDp() } + inset).coerceIn(inset, maxWidth - lensW - inset)
         Box(
-            Modifier.offset { IntOffset(x.roundToPx(), 0) }.size(lensW, barH + 10.dp)
-                .graphicsLayer { val sx = (1f + stretch) * grow; val sy = (1f - stretch * 0.45f) * grow; scaleX = sx; scaleY = sy; shadowElevation = 6.dp.toPx(); shape = CircleShape; clip = true; ambientShadowColor = Color.Black.copy(alpha = 0.2f); spotShadowColor = Color.Black.copy(alpha = 0.25f) }
+            Modifier.offset { IntOffset(x.roundToPx(), inset.roundToPx()) }.size(lensW, lensH)
+                // Stretches while it moves but stays the bar's height; held, it swells only a little
+                .graphicsLayer { scaleX = (1f + stretch * 0.6f) * grow; scaleY = (1f - stretch * 0.25f) * grow; shadowElevation = 3.dp.toPx(); shape = CircleShape; clip = true; ambientShadowColor = Color.Black.copy(alpha = 0.18f); spotShadowColor = Color.Black.copy(alpha = 0.2f) }
                 .drawWithContent {
-                    val lensAt = Offset(at.x + x.toPx(), at.y - 5.dp.toPx())
+                    val lensAt = Offset(at.x + x.toPx(), at.y + inset.toPx())
                     val px = IntSize(size.width.roundToInt(), size.height.roundToInt())
-                    val e = lensGlass.effect(px, size.height / 2, 0f, 20.dp.toPx(), 13.dp.toPx(), 1.25f) // clear glass: no blur pass
-                    val painted = glass(page, lensLayer, back, lensAt, 1.16f, e)
-                    drawRect(if (!painted) (if (dark) Color(0xFF2A2A2A) else Color.White) else if (dark) Color.White.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.28f))
+                    val e = lensGlass.effect(px, size.height / 2, 3.dp.toPx(), 16.dp.toPx(), 10.dp.toPx(), 1.2f) // lightly frosted, so what is behind never drowns the label
+                    val painted = glass(page, lensLayer, back, lensAt, 1.08f, e)
+                    drawRect(if (!painted) (if (dark) Color(0xFF2A2A2A) else Color.White) else if (dark) Color(0xFF1E1E1E).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.6f))
                     drawContent()
                     rim(1.2.dp.toPx(), if (dark) 0.6f else 0.95f, dark)
                 },
@@ -242,5 +246,5 @@ fun LiquidBar(page: GraphicsLayer, back: Color, count: Int, selected: Int, modif
     }
 }
 
-/** How tall the liquid bar is with its lens; the bar itself is 10 dp lower. */
-val LIQUID_BAR_HEIGHT: Dp = 74.dp
+/** The glass bar is as tall as the Material 3 Expressive one; the lens stays inside it. */
+val LIQUID_BAR_HEIGHT: Dp = 64.dp

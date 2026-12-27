@@ -1,5 +1,9 @@
 package com.pulseplayer.app
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.animation.animateContentSize
@@ -56,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
@@ -172,11 +177,11 @@ fun PhoneHome(refresh: Int) {
             // The navigation bar of the Pulse apps: 64dp floating pill, 56 x 32 indicator, label below
             // Settings > Liquid glass: the glass bar with a magnifying lens (like Telegram); otherwise the Material 3 Expressive one
             if (Prefs.liquidGlass) LiquidBar(page, ink, Tab.entries.size, tab.ordinal,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = barGap() - 5.dp).width(300.dp).height(LIQUID_BAR_HEIGHT),
+                Modifier.align(Alignment.BottomCenter).padding(bottom = barGap()).width(288.dp).height(LIQUID_BAR_HEIGHT),
                 onSelect = { path.clear(); style = 0; tab = Tab.entries[it] }) { i, lens -> LiquidItem(Tab.entries[i], lens, i == tab.ordinal) { path.clear(); style = 0; tab = Tab.entries[i] } }
             else Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = barGap()).width(288.dp).height(64.dp)
-                    .pane(CircleShape).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically
+                    .pane(CircleShape).dragTabs(Tab.entries.size, tab.ordinal) { path.clear(); style = 0; tab = Tab.entries[it] }.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically
             ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { path.clear(); style = 0; tab = t } } }
         }
     }
@@ -186,6 +191,33 @@ fun PhoneHome(refresh: Int) {
 @Composable
 private fun barGap(): androidx.compose.ui.unit.Dp = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 6.dp, 22.dp)
 
+/**
+ * Sliding a finger along the bar chooses the tab under it as it goes, with a small tick at each (as the glass bar's lens can be
+ * dragged; the user wanted the same here). Taps still go to the tabs themselves.
+ */
+@Composable
+private fun Modifier.dragTabs(count: Int, selected: Int, choose: (Int) -> Unit): Modifier {
+    val now by rememberUpdatedState(selected); val pick by rememberUpdatedState(choose)
+    val touch = androidx.compose.ui.platform.LocalHapticFeedback.current
+    return pointerInput(count) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var moving = false
+            while (true) {
+                val ev = awaitPointerEvent()
+                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                if (!c.pressed) break
+                if (!moving && abs(c.position.x - down.position.x) > viewConfiguration.touchSlop) moving = true
+                if (moving) {
+                    c.consume()
+                    val i = (c.position.x / size.width * count).toInt().coerceIn(0, count - 1)
+                    if (i != now) { pick(i); touch.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick) }
+                }
+            }
+        }
+    }
+}
+
 /** A tab of the liquid glass bar: plain on the bar, in the accent colour inside the lens. */
 @Composable
 private fun LiquidItem(t: Tab, inLens: Boolean, chosen: Boolean, choose: () -> Unit) {
@@ -194,7 +226,7 @@ private fun LiquidItem(t: Tab, inLens: Boolean, chosen: Boolean, choose: () -> U
         Modifier.semantics(mergeDescendants = true) { role = Role.Tab; selected = chosen; onClick { choose(); true } },
         Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
     ) {
-        Icon(painterResource(t.icon), null, Modifier.size(if (inLens) 26.dp else 24.dp), tint = ink)
+        Icon(painterResource(t.icon), null, Modifier.size(24.dp), tint = ink)
         Text(t.label, color = ink, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (inLens) FontWeight.Bold else FontWeight.Medium)
     }
 }
@@ -294,7 +326,10 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                     Field(words, "Search your videos", Modifier.fillMaxWidth().focusRequester(focus)) { words = it }
                 } else Brand(42.dp, 27.sp, Modifier.fillMaxWidth()) }
                 // A new version: one small pill in the bar, as on the TV; while it downloads, an Expressive wave fills round
-                androidx.compose.animation.AnimatedVisibility(Update.available != null && !searching, enter = Motion.popIn(0.6f), exit = Motion.popOut()) { UpdatePill { UpdateAsk.open = true } }
+                // The bar makes room smoothly while it grows in (the buttons beside it jumped aside before), and closes up as it leaves
+                androidx.compose.animation.AnimatedVisibility(Update.available != null && !searching,
+                    enter = androidx.compose.animation.expandHorizontally(Motion.normal(), Alignment.Start) + Motion.popIn(0.6f),
+                    exit = androidx.compose.animation.shrinkHorizontally(Motion.quick(), Alignment.Start) + Motion.popOut()) { UpdatePill { UpdateAsk.open = true } }
                 RoundIcon(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "Close search" else "Search") { searching = !searching; words = "" }
                 Box {
                     RoundIcon(R.drawable.ic_more_vert, "More") { menu = true }
@@ -1198,11 +1233,9 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
                   // Mono shows both its faces (black on light pages, white on dark), so it is never a plain dot that blends in
                   val fill = if (a.name == "Mono") androidx.compose.ui.graphics.Brush.linearGradient(0.5f to Color.Black, 0.5f to Color.White) else androidx.compose.ui.graphics.SolidColor(shown(a))
                   // A pick applies at once and the sheet stays open, so Vibrancy below can tune it; Done closes it
-                  AccentSwatch(a.name, fill, Prefs.accent == i, ring = a.name == "Mono") { Prefs.accent = i }
+                  AccentSwatch(a.name, fill, !Prefs.dynamic && Prefs.accent == i, ring = a.name == "Mono") { Prefs.accent = i; Prefs.dynamic = false }
               }
-              // Material You: the colours of the wallpaper (the user missed the dynamic colour option)
-              if (wallpaperPossible) AccentSwatch("Wallpaper colours", remember { wallpaperAccent().let { w -> androidx.compose.ui.graphics.Brush.linearGradient(0.5f to (w.swatch ?: w.deep), 0.5f to w.soft) } }, Prefs.accent == WALLPAPER_ACCENT) { Prefs.accent = WALLPAPER_ACCENT }
-              AccentSwatch("Your own colour", androidx.compose.ui.graphics.Brush.sweepGradient(Tones.rainbow), Prefs.accent == OWN_ACCENT) { Prefs.accent = OWN_ACCENT }
+              AccentSwatch("Your own colour", androidx.compose.ui.graphics.Brush.sweepGradient(Tones.rainbow), !Prefs.dynamic && Prefs.accent == OWN_ACCENT) { Prefs.accent = OWN_ACCENT; Prefs.dynamic = false }
           }
           // Mono has no colour to make calmer or brighter: no Vibrancy for it
           AnimatedVisibility(accent.name != "Mono", enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) { Column {
@@ -1218,7 +1251,7 @@ private fun PickSheet(which: String, close: () -> Unit) = Sheet(which, close) { 
           ColourSlider(v / 100f, androidx.compose.ui.graphics.Brush.horizontalGradient(ends), Glow, "Vibrancy", Modifier.padding(horizontal = 18.dp),
               move = { AccentLive.vivid = (it * 100).roundToInt() }, done = { AccentLive.vivid?.let { Prefs.vivid = it }; AccentLive.vivid = null })
           } }
-          AnimatedVisibility(Prefs.accent == OWN_ACCENT, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
+          AnimatedVisibility(!Prefs.dynamic && Prefs.accent == OWN_ACCENT, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
               Column(Modifier.padding(top = 10.dp)) {
                   Text("Colour", color = Paper, fontSize = 16.sp)
                   val h = AccentLive.hue ?: Prefs.ownHue
@@ -1281,7 +1314,9 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Look") {
                 LinkLine("Theme", themeNames[Prefs.theme]) { pick = "Theme" }
-                LinkLine("Accent colour", accentName) { pick = "Accent colour" }
+                // Dynamic colour is its own switch, as in other apps: on, it greys the accent out; picking an accent turns it off
+                if (wallpaperPossible) SwitchLine("Dynamic colour", Prefs.dynamic) { Prefs.dynamic = it }
+                LinkLine("Accent colour", accentName, dim = Prefs.dynamic && wallpaperPossible) { pick = "Accent colour" }
                 LinkLine("App icon", remember(pick) { AppIcon.current(ctx).name }) { pick = "App icon" }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
                 SwitchLine("Glass navigation bar", Prefs.liquidGlass) { Prefs.liquidGlass = it }
@@ -1292,7 +1327,6 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Playing") {
                 SwitchLine("Play the next video", Prefs.autoNext) { Prefs.autoNext = it }
-                SwitchLine("Clock in the player", Prefs.playerClock) { Prefs.playerClock = it }
                 SwitchLine("Ask before resuming", Prefs.askResume) { Prefs.askResume = it }
                 LinkLine("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }) { pick = "Preferred audio language" }
                 LinkLine("Seek bar", seekStyles[Prefs.seekStyle]) { pick = "Seek bar" }
@@ -1342,7 +1376,7 @@ private fun SwitchLine(name: String, on: Boolean, change: (Boolean) -> Unit) = R
     androidx.compose.material3.Switch(on, change, thumbContent = { SwapIcon(if (on) R.drawable.ic_check else R.drawable.ic_close, null, 16.dp, if (on) AccentText else Raised) })
 }
 @Composable
-private fun LinkLine(name: String, value: String = "", onClick: () -> Unit) = Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f, onClick = onClick).heightIn(min = 60.dp).padding(18.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun LinkLine(name: String, value: String = "", dim: Boolean = false, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), depth = 0.98f, onClick = onClick).heightIn(min = 60.dp).alpha(if (dim) 0.45f else 1f).padding(18.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(name, Modifier.weight(1f), color = Paper, fontSize = 16.sp)
     Text(value, Modifier.padding(start = 12.dp), color = Quiet, fontSize = 14.sp, maxLines = 2)
     Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.padding(start = 4.dp).size(22.dp), tint = Quiet)

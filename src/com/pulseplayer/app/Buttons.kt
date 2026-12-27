@@ -38,7 +38,9 @@ import kotlin.math.roundToInt
 enum class Control(val label: String, val icon: Int) {
     QUEUE("Episodes", R.drawable.ic_view_list), SUBTITLES("Subtitles", R.drawable.ic_subtitles), SOUND("Sound", R.drawable.ic_audiotrack),
     SUB_STYLE("Subtitle style", R.drawable.ic_format_size), LOCK("Lock", R.drawable.ic_lock_open), ROTATE("Rotate", R.drawable.ic_screen_rotation), WINDOW("Mini player", R.drawable.ic_picture_in_picture_alt),
-    SIZE("Picture size", R.drawable.ic_aspect_ratio), SPEED("Speed", R.drawable.ic_speed), SLEEP("Sleep timer", R.drawable.ic_bedtime), RESTART("Start over", R.drawable.ic_replay), INFO("Media details", R.drawable.ic_info), BALANCE("Sound balance", R.drawable.ic_balance)
+    SIZE("Picture size", R.drawable.ic_aspect_ratio), SPEED("Speed", R.drawable.ic_speed), SLEEP("Sleep timer", R.drawable.ic_bedtime), RESTART("Start over", R.drawable.ic_replay), INFO("Media details", R.drawable.ic_info), BALANCE("Sound balance", R.drawable.ic_balance),
+    // The time of day: placed like a button (the user wanted it here, not as a setting); it is never in the menu
+    CLOCK("Clock", R.drawable.ic_schedule)
 }
 enum class Zone(val most: Int) { TOP(4), LEFT(3), RIGHT(3), MENU(99) }
 

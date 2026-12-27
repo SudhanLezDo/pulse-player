@@ -90,10 +90,12 @@ private fun TvError(p: PlayerActivity, text: String, modifier: Modifier) {
 enum class TvButton(val label: String, val icon: Int) {
     SUBTITLES("Subtitles", R.drawable.ic_subtitles), STYLE("Subtitle style", R.drawable.ic_format_size), SOUND("Sound", R.drawable.ic_audiotrack), ZOOM("Zoom", R.drawable.ic_zoom_in),
     SIZE("Picture size", R.drawable.ic_aspect_ratio), QUEUE("Videos in this folder", R.drawable.ic_view_list), MORE("Speed, sleep timer and more", R.drawable.ic_more_vert),
-    PREVIOUS("Previous video", R.drawable.ic_skip_previous), NEXT("Next video", R.drawable.ic_skip_next), RESTART("Start over", R.drawable.ic_replay);
+    PREVIOUS("Previous video", R.drawable.ic_skip_previous), NEXT("Next video", R.drawable.ic_skip_next), RESTART("Start over", R.drawable.ic_replay),
+    CLOCK("Clock", R.drawable.ic_schedule); // the time of day in the line under the title; off until switched on
 
-    val shown get() = name !in Prefs.tvOff.split(",")
-    fun show(on: Boolean) { Prefs.tvOff = (Prefs.tvOff.split(",").filter { it.isNotEmpty() && it != name } + if (on) emptyList() else listOf(name)).joinToString(",") }
+    private val token get() = if (this == CLOCK) "CLOCK_ON" else name
+    val shown get() = (token in Prefs.tvOff.split(",")) == (this == CLOCK)
+    fun show(on: Boolean) { val add = if (this == CLOCK) on else !on; Prefs.tvOff = (Prefs.tvOff.split(",").filter { it.isNotEmpty() && it != token } + if (add) listOf(token) else emptyList()).joinToString(",") }
 }
 
 @Composable
@@ -108,7 +110,7 @@ private fun TvControls(p: PlayerActivity) {
             else {
                 val n = remember(p.title) { VideoName.parse(p.title) }
                 Text(n.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val about = listOfNotNull(episodeText(n), if (Prefs.playerClock) clockNow() else null)
+                val about = listOfNotNull(episodeText(n), if (TvButton.CLOCK.shown) clockNow() else null)
                 val end = if (p.duration > 0) android.text.format.DateFormat.getTimeFormat(p).format(System.currentTimeMillis() + ((p.duration - p.position) / p.speed).toLong()) else null
                 if (end != null) Text((about + "Ends at $end").joinToString("  ·  "), color = Color(0xB3FFFFFF), fontSize = 13.sp)
             }

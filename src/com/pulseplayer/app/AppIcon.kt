@@ -61,9 +61,18 @@ object AppIcon {
         chosen = all.first { it.key == key }
         val pm = ctx.packageManager
         pm.setComponentEnabledSetting(component(ctx, key), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        all.filter { it.key != key }.forEach {
-            pm.setComponentEnabledSetting(component(ctx, it.key), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        // Android closes the app when the icon it was opened from is switched off, and it did not come back. So the app is first
+        // opened again through the new icon, and the old ones are switched off a moment later: the new window survives that.
+        runCatching {
+            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).setComponent(component(ctx, key))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
         }
+        val app = ctx.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            all.filter { it.key != key }.forEach {
+                runCatching { app.packageManager.setComponentEnabledSetting(component(app, it.key), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
+            }
+        }, 700)
     }
 }
 

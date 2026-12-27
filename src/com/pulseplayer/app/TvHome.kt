@@ -774,9 +774,9 @@ private fun TvOptions(go: (Place) -> Unit) {
                 when (g) {
                     0 -> {
                         OptionRow("Theme", themeNames[Prefs.theme], false, f, { Prefs.theme = (Prefs.theme + it + 3) % 3 }) { choose = TvChoice("Theme", themeNames, Prefs.theme) { Prefs.theme = it } }
-                        fun tint(by: Int) { Prefs.accent = (Prefs.accent.coerceAtLeast(0) + by + accents.size) % accents.size }
+                        fun tint(by: Int) { Prefs.dynamic = false; Prefs.accent = (Prefs.accent.coerceAtLeast(0) + by + accents.size) % accents.size }
                         val swatches = accents.map { it.swatch ?: if (palette.dark) it.bright else it.deep }
-                        OptionRow("Accent colour", accentName, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { choose = TvChoice("Accent colour", accents.map { it.name }, Prefs.accent, swatches) { Prefs.accent = it } }
+                        OptionRow("Accent colour", accentName, false, step = { tint(it) }, dot = if (palette.dark) accent.bright else accent.deep) { choose = TvChoice("Accent colour", accents.map { it.name }, Prefs.accent, swatches) { Prefs.accent = it; Prefs.dynamic = false } }
                         // How colourful the accent is: Left and Right in steps, like the other values here
                         if (accent.name != "Mono") OptionRow("Vibrancy", vibrancyName(Prefs.vivid) + "  " + Prefs.vivid, false, step = { Prefs.vivid = (Prefs.vivid + it * 10).coerceIn(0, 100) }) { Prefs.vivid = if (Prefs.vivid >= 100) 0 else (Prefs.vivid + 10).coerceAtMost(100) }
                         val icon = remember(choose) { AppIcon.current(ctx) }
@@ -803,7 +803,6 @@ private fun TvOptions(go: (Place) -> Unit) {
                         OptionRow("Preferred audio language", Prefs.soundLanguage.ifEmpty { "Video's own" }, false, f, { tongue(it) }) { choose = TvChoice("Preferred audio language", tongues.map { it.ifEmpty { "Video's own" } }, tongues.indexOf(Prefs.soundLanguage).coerceAtLeast(0)) { Prefs.soundLanguage = tongues[it] } }
                         OptionRow("Skip with left and right", "${Prefs.seekStep} s", false, step = { Prefs.seekStep = (Prefs.seekStep + it * 5).coerceIn(5, 60) }) { val s = listOf(5, 10, 15, 20, 30, 45, 60); choose = TvChoice("Skip with left and right", s.map { "$it seconds" }, s.indexOf(Prefs.seekStep).coerceAtLeast(0)) { Prefs.seekStep = s[it] } }
                         OptionRow("Play the next video", onOff(Prefs.autoNext), false) { Prefs.autoNext = !Prefs.autoNext }
-                        OptionRow("Clock in the player", onOff(Prefs.playerClock), false) { Prefs.playerClock = !Prefs.playerClock }
                         OptionRow("Ask before resuming", onOff(Prefs.askResume), false) { Prefs.askResume = !Prefs.askResume }
                         OptionRow("Video decoding", decodingNames[Prefs.engine], false, step = { Prefs.engine = (Prefs.engine + it + 3) % 3 }) { choose = TvChoice("Video decoding", decodingNames, Prefs.engine) { Prefs.engine = it } }
                         if (rates > 1) OptionRow("Match the video's frame rate", onOff(Prefs.matchRefresh), false) { Prefs.matchRefresh = !Prefs.matchRefresh }
