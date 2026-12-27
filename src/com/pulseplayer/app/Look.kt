@@ -258,6 +258,8 @@ fun clockNow(): String {
     val t by androidx.compose.runtime.produceState(now()) { while (true) { kotlinx.coroutines.delay(60_000 - System.currentTimeMillis() % 60_000 + 50); value = now() } }
     return t
 }
+/** Rating stars are always IMDb gold, whatever the accent (Mono and Dynamic colour included): the user's wish. */
+val StarGold = Color(0xFFF5C518)
 /** A filled button on the page itself. Mono on a light page is black with white on it (its bright face is white and vanished there). */
 val Fill: Color @Composable get() = if (!palette.dark && accent.name == "Mono") Color(0xFF111111) else Glow
 val OnFill: Color @Composable get() = if (!palette.dark && accent.name == "Mono") Color.White else OnGlow

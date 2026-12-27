@@ -262,16 +262,20 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
     val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val light = Motion.fade<Float>(); val out = Motion.quickFade<Float>()
     Row(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
-        AnimatedContent(p.title to p.number, Modifier.weight(1f).padding(horizontal = 6.dp), {
+        // The title, then the buttons placed next to it (Zone.TITLE); the rest of the row pushes the top buttons to the right
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedContent(p.title to p.number, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), {
             (slideInHorizontally(place) { way * it / 4 } + fadeIn(light)) togetherWith (slideOutHorizontally(place) { -way * it / 4 } + fadeOut(out))
         }, label = "title") { (title, number) ->
             val name = remember(title) { VideoName.parse(title) }
-            Column(Modifier.fillMaxWidth()) {
+            Column {
                 Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // Only the title (and the episode): the "2 of 4" count is gone (the user found it confusing)
                 val detail = episodeText(name).orEmpty()
                 if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
             }
+        }
+        remember(Prefs.buttons) { Layout.of(Zone.TITLE) }.forEach { ControlButton(p, it, round = false) }
         }
         remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
         Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
@@ -317,8 +321,9 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
 }
 
 /** Buttons that make no sense right now (no other episode, no small window) are left out. */
-private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; Control.BALANCE -> p.balance != null && !p.onMpv; else -> true }
+private fun usable(p: PlayerActivity, c: Control) = when (c) { Control.QUEUE -> p.list.size > 1; Control.WINDOW -> p.canShrink; Control.BALANCE -> p.balance != null && !p.onMpv; Control.STATS -> Prefs.statsOn; else -> true }
 private fun act(p: PlayerActivity, c: Control) = when (c) {
+    Control.STATS -> p.openPanel(Panel.STATS)
     Control.CLOCK -> Unit
     Control.QUEUE -> p.openPanel(Panel.QUEUE)
     Control.SUBTITLES -> p.openPanel(Panel.SUBTITLES)
@@ -497,6 +502,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 }
             }
             Panel.BALANCE -> item { p.balance?.let { BalanceSheet(it) } }
+            Panel.STATS -> item { VideoStats(p.uri) }
             Panel.INFO -> item {
                 Column {
                     // IMDb rating, year, genres and story on top, when ratings are switched on (the user's wish)
@@ -664,3 +670,25 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
             }
         }
     }
+
+/** How often and how long this video was watched: the total, then each sitting (newest first). */
+@Composable
+private fun VideoStats(path: String) {
+    val v = remember(path) { Stats.of(path) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val day = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }
+    val time = remember { android.text.format.DateFormat.getTimeFormat(ctx) }
+    @Composable fun Line(k: String, value: String) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(k, Modifier.weight(0.45f), color = Color(0xB3FFFFFF), fontSize = 14.sp)
+        Text(value, Modifier.weight(0.55f), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Line("Watched", when (v.sessions.size) { 0 -> "Not yet"; 1 -> "Once"; else -> "${v.sessions.size} times" })
+        Line("Time watched", if (v.total > 0) watchTime(v.total) else "None")
+        Line("Finished", when (v.finished) { 0 -> "Not yet"; 1 -> "Once"; else -> "${v.finished} times" })
+        if (v.sessions.isNotEmpty()) {
+            Text("Each time", Modifier.padding(top = 14.dp, bottom = 4.dp), color = Glow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            v.sessions.take(12).forEach { (at, ms) -> val d = java.util.Date(at); Line(day.format(d) + ", " + time.format(d), watchTime(ms)) }
+        }
+    }
+}

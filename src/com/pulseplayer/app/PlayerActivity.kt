@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 enum class Screen { HIDDEN, CONTROLS, ZOOM, PANEL }
 enum class Gauge { VOLUME, BRIGHTNESS }
-enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details"), BALANCE("Sound balance"), SERIES_SUBS("Other episodes too?");
+enum class Panel(val title: String) { SUBTITLES("Subtitles"), SUB_STYLE("Subtitle style"), SUB_SEARCH("Find subtitles"), AUDIO("Audio"), SHAPE("Picture size"), RESUME("Resume?"), MORE("More"), QUEUE("In this folder"), INFO("Media details"), STATS("Statistics"), BALANCE("Sound balance"), SERIES_SUBS("Other episodes too?");
 
     /** Order of the subtitle tabs, so they slide the right way. */
     val deep get() = when (this) { SUB_SEARCH -> 2; SUB_STYLE -> 1; else -> 0 }
@@ -133,6 +133,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppIcon.showInRecents(this) // Recents shows the chosen icon while a film plays too
         edgeToEdge()
         if (android.os.Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -889,7 +890,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     }
     override fun onStop() {
         super.onStop()
-        saveProgress(); Stats.save()
+        saveProgress(); Stats.save(); Stats.endSession() // leaving the player ends this sitting: coming back is the next watch
         // Background play: the sound goes on, only the picture stops (also when the mini player is closed)
         if (background && !isTv && !isChangingConfigurations && engine?.playing == true) {
             inFront = false

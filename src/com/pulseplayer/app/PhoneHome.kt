@@ -175,11 +175,7 @@ fun PhoneHome(refresh: Int) {
             SoftEdge(page, top = true)
             SoftEdge(page, top = false, Modifier.align(Alignment.BottomCenter))
             // The navigation bar of the Pulse apps: 64dp floating pill, 56 x 32 indicator, label below
-            // Settings > Liquid glass: the glass bar with a magnifying lens (like Telegram); otherwise the Material 3 Expressive one
-            if (Prefs.liquidGlass) LiquidBar(page, ink, Tab.entries.size, tab.ordinal,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = barGap()).width(288.dp).height(LIQUID_BAR_HEIGHT),
-                onSelect = { path.clear(); style = 0; tab = Tab.entries[it] }) { i, lens -> LiquidItem(Tab.entries[i], lens, i == tab.ordinal) { path.clear(); style = 0; tab = Tab.entries[i] } }
-            else Row(
+            Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = barGap()).width(288.dp).height(64.dp)
                     .pane(CircleShape).dragTabs(Tab.entries.size, tab.ordinal) { path.clear(); style = 0; tab = Tab.entries[it] }.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically
             ) { Tab.entries.forEach { t -> NavItem(t, t == tab, Modifier.weight(1f)) { path.clear(); style = 0; tab = t } } }
@@ -192,8 +188,8 @@ fun PhoneHome(refresh: Int) {
 private fun barGap(): androidx.compose.ui.unit.Dp = maxOf(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 6.dp, 22.dp)
 
 /**
- * Sliding a finger along the bar chooses the tab under it as it goes, with a small tick at each (as the glass bar's lens can be
- * dragged; the user wanted the same here). Taps still go to the tabs themselves.
+ * Sliding a finger along the bar chooses the tab under it as it goes, with a small tick at each (the user wanted the bar draggable).
+ * Taps still go to the tabs themselves.
  */
 @Composable
 private fun Modifier.dragTabs(count: Int, selected: Int, choose: (Int) -> Unit): Modifier {
@@ -215,19 +211,6 @@ private fun Modifier.dragTabs(count: Int, selected: Int, choose: (Int) -> Unit):
                 }
             }
         }
-    }
-}
-
-/** A tab of the liquid glass bar: plain on the bar, in the accent colour inside the lens. */
-@Composable
-private fun LiquidItem(t: Tab, inLens: Boolean, chosen: Boolean, choose: () -> Unit) {
-    val ink = if (inLens) (if (palette.dark) Glow else AccentText) else Paper.copy(alpha = 0.82f)
-    Column(
-        Modifier.semantics(mergeDescendants = true) { role = Role.Tab; selected = chosen; onClick { choose(); true } },
-        Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
-    ) {
-        Icon(painterResource(t.icon), null, Modifier.size(24.dp), tint = ink)
-        Text(t.label, color = ink, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = if (inLens) FontWeight.Bold else FontWeight.Medium)
     }
 }
 
@@ -336,7 +319,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
                     DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(22.dp), containerColor = RaisedMore) {
                         MenuLine("Open link", R.drawable.ic_link) { menu = false; link = true }
                         MenuLine("Open a file", R.drawable.ic_folder_open) { menu = false; runCatching { pick.launch(arrayOf("video/*")) } }
-                        MenuLine("Statistics", R.drawable.ic_insights) { menu = false; stats = true }
+                        if (Prefs.statsOn) MenuLine("Statistics", R.drawable.ic_insights) { menu = false; stats = true }
                     }
                 }
             }
@@ -746,7 +729,7 @@ fun FilmFacts(f: Film, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().animateContentSize(Motion.normal())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (f.rating.isNotEmpty()) {
-                Icon(painterResource(R.drawable.ic_star), null, Modifier.size(19.dp), tint = Fill)
+                Icon(painterResource(R.drawable.ic_star), null, Modifier.size(19.dp), tint = StarGold)
                 Text(f.rating, Modifier.padding(start = 4.dp), color = Paper, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text("IMDb", Modifier.padding(start = 5.dp, end = 12.dp), color = Quiet, fontSize = 13.sp)
             }
@@ -1319,7 +1302,6 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
                 LinkLine("Accent colour", accentName, dim = Prefs.dynamic && wallpaperPossible) { pick = "Accent colour" }
                 LinkLine("App icon", remember(pick) { AppIcon.current(ctx).name }) { pick = "App icon" }
                 SwitchLine("Frosted glass effect", Prefs.frosted) { Prefs.frosted = it }
-                SwitchLine("Glass navigation bar", Prefs.liquidGlass) { Prefs.liquidGlass = it }
                 LinkLine("Subtitle style") { openStyle() }
                 LinkLine("Player buttons") { openButtons() }
             }
@@ -1338,6 +1320,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Library") {
                 SwitchLine("Ratings and stories from IMDb", Prefs.filmInfo) { Prefs.filmInfo = it }
+                SwitchLine("Watch statistics", Prefs.statsOn) { Prefs.statsOn = it }
                 LinkLine("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}") { openFolders() }
                 LinkLine("Export settings", backupNote) { runCatching { saveTo.launch("Pulse Player settings.json") } }
                 LinkLine("Import settings") { runCatching { openFrom.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) } }

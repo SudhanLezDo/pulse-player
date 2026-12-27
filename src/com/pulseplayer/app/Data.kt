@@ -105,11 +105,11 @@ object Prefs {
     var accent by Pref("accent", 0)              // see accents in Look.kt
     var boostLimit by Pref("boostLimit", 500)    // the booster stops here: 100 (none) .. 500 %
     var dynamic by Pref("dynamic", false)        // Dynamic colour: the wallpaper's colours instead of the accent (Android 12+)
+    var statsOn by Pref("statsOn", true)        // Watch statistics: off, nothing is recorded and Statistics is hidden everywhere
     var vivid by Pref("vivid", 50)              // accent vibrancy, 0 calm .. 50 as designed .. 100 vivid
     var ownHue by Pref("ownHue", 30)            // hue in degrees of "Your own colour" (accent = OWN_ACCENT)
     var theme by Pref("theme", 0)                // 0 system, 1 light, 2 dark
     var frosted by Pref("frosted", true)
-    var liquidGlass by Pref("liquidGlass", false) // the bottom bar in liquid glass (like Telegram) instead of Material 3 Expressive
     var updateAsked by Pref("updateAsked", "")    // the version the update popup was shown for (it asks once per version)
     var seekStyle by Pref("seekStyle", 0)        // see seekStyles in Look.kt
     var soundLanguage by Pref("soundLanguage", "Tamil") // sound track chosen first when a video has it; "" = the video's own choice

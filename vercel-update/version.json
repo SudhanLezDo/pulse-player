@@ -1,7 +1,7 @@
 {
-  "versionCode": 40,
-  "versionName": "0.8.1",
+  "versionCode": 41,
+  "versionName": "0.8.2",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "a0c7b5ec54233b75b5e1092083538f09ecc3e810142c468c7908ba769f03e146",
-  "notes": "Dynamic colour is its own switch. The glass bar lens fits inside the bar, and both bars can be dragged. Clock is a player button. Full colour at max Vibrancy. Changing the app icon reopens the app."
+  "sha256": "ca0265b70eaa6aaddc9b5f388c270f511d93b81a47be4b99ad5f196767c6212a",
+  "notes": "Statistics for each video in the player, and a Watch statistics switch. Player buttons can sit next to the title. Changing the app icon no longer closes the app, and Recents shows the new icon. Rating stars are gold. The glass bar is gone."
 }

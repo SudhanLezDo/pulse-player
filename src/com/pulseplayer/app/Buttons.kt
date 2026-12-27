@@ -40,9 +40,11 @@ enum class Control(val label: String, val icon: Int) {
     SUB_STYLE("Subtitle style", R.drawable.ic_format_size), LOCK("Lock", R.drawable.ic_lock_open), ROTATE("Rotate", R.drawable.ic_screen_rotation), WINDOW("Mini player", R.drawable.ic_picture_in_picture_alt),
     SIZE("Picture size", R.drawable.ic_aspect_ratio), SPEED("Speed", R.drawable.ic_speed), SLEEP("Sleep timer", R.drawable.ic_bedtime), RESTART("Start over", R.drawable.ic_replay), INFO("Media details", R.drawable.ic_info), BALANCE("Sound balance", R.drawable.ic_balance),
     // The time of day: placed like a button (the user wanted it here, not as a setting); it is never in the menu
-    CLOCK("Clock", R.drawable.ic_schedule)
+    CLOCK("Clock", R.drawable.ic_schedule),
+    STATS("Statistics", R.drawable.ic_insights) // how often and how long this video was watched
 }
-enum class Zone(val most: Int) { TOP(4), LEFT(3), RIGHT(3), MENU(99) }
+/** TITLE: right after the title (the user wanted buttons there too); TOP: at the right before the ⋮. */
+enum class Zone(val most: Int) { TOP(4), LEFT(3), RIGHT(3), MENU(99), TITLE(2) }
 
 /** Where each button is. Saved as "TOP:QUEUE,SOUND;LEFT:…"; buttons that are not mentioned are in the menu. */
 object Layout {
@@ -55,7 +57,8 @@ object Layout {
         }.toMap()
         val used = placed.filterKeys { it != Zone.MENU }.values.flatten().toSet()
         val menu = placed[Zone.MENU].orEmpty().filter { it !in used }
-        return Zone.entries.associateWith { z -> if (z == Zone.MENU) menu + Control.entries.filter { it !in used && it !in menu } else placed[z].orEmpty().distinct() }
+        // Watch statistics off: no Statistics button anywhere, not even in the editor
+        return Zone.entries.associateWith { z -> (if (z == Zone.MENU) menu + Control.entries.filter { it !in used && it !in menu } else placed[z].orEmpty().distinct()).filter { it != Control.STATS || Prefs.statsOn } }
     }
     fun of(zone: Zone) = all().getValue(zone)
 
@@ -139,7 +142,9 @@ fun ButtonEditor(modifier: Modifier = Modifier) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF20262B)).padding(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_arrow_back), null, Modifier.size(20.dp), tint = Color(0x80FFFFFF))
-                    Text("Title", Modifier.weight(1f).padding(start = 10.dp), color = Color(0x80FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Title", Modifier.padding(start = 10.dp, end = 6.dp), color = Color(0x80FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Row(Modifier.zone(Zone.TITLE).widthIn(min = 48.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp)) { now.getValue(Zone.TITLE).forEach { key(it) { Piece(it, false) } } }
+                    Spacer(Modifier.weight(1f))
                     Row(Modifier.zone(Zone.TOP).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp, Alignment.End)) { now.getValue(Zone.TOP).forEach { key(it) { Piece(it, false) } } }
                     Icon(painterResource(R.drawable.ic_more_vert), null, Modifier.padding(start = 6.dp).size(20.dp), tint = Color(0x80FFFFFF))
                 }

@@ -20,10 +20,33 @@ object Stats {
     }
 
     @Synchronized fun add(path: String, ms: Long) {
-        if (ms <= 0) return
+        if (ms <= 0 || !Prefs.statsOn) return // Watch statistics off: nothing at all is recorded
         pending.merge("day:" + LocalDate.now(), ms, Long::plus)
         pending.merge("name:" + nameOf(path), ms, Long::plus)
         pending.merge("total", ms, Long::plus)
+        pending.merge("video:$path", ms, Long::plus)
+        if (sessionPath != path) { endSession(); sessionPath = path; sessionStart = System.currentTimeMillis() }
+        sessionMs += ms
+    }
+
+    // ---- one video: each time it is watched (the user wanted to see how often and how long, in the player)
+    private var sessionPath: String? = null; private var sessionStart = 0L; private var sessionMs = 0L
+    /** A sitting ends when the player closes or another video starts. Under 30 s it does not count as a watch. */
+    @Synchronized fun endSession() {
+        val p = sessionPath ?: return
+        if (!Prefs.statsOn) { sessionPath = null; sessionMs = 0; return }
+        if (sessionMs >= 30_000) {
+            val list = (sp.getString("sessions:$p", "").orEmpty().split(";").filter { it.isNotEmpty() } + "$sessionStart|$sessionMs").takeLast(40)
+            sp.edit().putString("sessions:$p", list.joinToString(";")).apply()
+        }
+        sessionPath = null; sessionMs = 0
+    }
+    /** [sessions]: start time and length of each watch, newest first, the one going on now included. */
+    data class Video(val total: Long, val sessions: List<Pair<Long, Long>>, val finished: Int)
+    @Synchronized fun of(path: String): Video {
+        val saved = sp.getString("sessions:$path", "").orEmpty().split(";").mapNotNull { s -> s.split("|").takeIf { it.size == 2 }?.let { (a, b) -> a.toLongOrNull()?.let { x -> b.toLongOrNull()?.let { y -> x to y } } } }
+        val now = if (sessionPath == path && sessionMs >= 30_000) listOf(sessionStart to sessionMs) else emptyList()
+        return Video(sp.getLong("video:$path", 0L) + (pending["video:$path"] ?: 0L), (saved + now).sortedByDescending { it.first }, sp.getInt("done:$path", 0))
     }
     @Synchronized fun save() {
         if (pending.isEmpty()) return
@@ -33,7 +56,9 @@ object Stats {
         e.apply()
         pending.clear()
     }
-    fun finished(path: String) { sp.edit().putInt("finished", sp.getInt("finished", 0) + 1).apply(); save() }
+    fun finished(path: String) {
+        if (!Prefs.statsOn) return
+        sp.edit().putInt("finished", sp.getInt("finished", 0) + 1).putInt("done:$path", sp.getInt("done:$path", 0) + 1).apply(); save() }
 
     data class Summary(val total: Long, val today: Long, val week: Long, val month: Long, val days: List<Pair<LocalDate, Long>>, val top: List<Pair<String, Long>>, val finished: Int, val since: LocalDate?)
 

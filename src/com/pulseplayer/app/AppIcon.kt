@@ -57,22 +57,29 @@ object AppIcon {
     }
 
     /** The new one first, then the others off, so there is never a moment without an icon. Some launchers close the app once. */
+    /** The launcher icon of a choice, also shown in Recents. */
+    fun mipmap(key: String) = when (key) { "Ocean" -> R.mipmap.ic_launcher_ocean; "Forest" -> R.mipmap.ic_launcher_forest; "Berry" -> R.mipmap.ic_launcher_berry; "Violet" -> R.mipmap.ic_launcher_violet; "Midnight" -> R.mipmap.ic_launcher_midnight; else -> R.mipmap.ic_launcher }
+    /** Recents shows the chosen icon: the app runs as MainActivity (not as an icon alias), so it would show the default one otherwise. */
+    fun showInRecents(a: android.app.Activity) {
+        // As a picture: an icon given by resource did not show on Android 16
+        runCatching {
+            val px = (48 * a.resources.displayMetrics.density).toInt()
+            val d = a.getDrawable(mipmap(current(a).key)) ?: return
+            val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+            d.setBounds(0, 0, px, px); d.draw(android.graphics.Canvas(bmp))
+            @Suppress("DEPRECATION") a.setTaskDescription(android.app.ActivityManager.TaskDescription(null, bmp))
+        }
+    }
     fun set(ctx: Context, key: String) {
         chosen = all.first { it.key == key }
         val pm = ctx.packageManager
         pm.setComponentEnabledSetting(component(ctx, key), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        // Android closes the app when the icon it was opened from is switched off, and it did not come back. So the app is first
-        // opened again through the new icon, and the old ones are switched off a moment later: the new window survives that.
-        runCatching {
-            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER).setComponent(component(ctx, key))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        // The app runs as MainActivity, never as an icon alias (IconLauncher), so the icons switch in place without closing it
+        all.filter { it.key != key }.forEach {
+            runCatching { pm.setComponentEnabledSetting(component(ctx, it.key), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
         }
-        val app = ctx.applicationContext
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            all.filter { it.key != key }.forEach {
-                runCatching { app.packageManager.setComponentEnabledSetting(component(app, it.key), PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
-            }
-        }, 700)
+        // The picker is a popup: its context wraps the Activity, so look through the wrappers for it
+        generateSequence(ctx) { (it as? android.content.ContextWrapper)?.baseContext }.firstOrNull { it is android.app.Activity }?.let { showInRecents(it as android.app.Activity) }
     }
 }
 

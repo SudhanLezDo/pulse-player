@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppIcon.showInRecents(this) // the chosen icon in Recents too
         if (intent.hasExtra("tv")) forceTv = intent.getBooleanExtra("tv", false)
         val tv = isTv(this)
         setContent {

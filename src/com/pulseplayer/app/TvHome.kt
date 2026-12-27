@@ -222,7 +222,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                         val atOnce = remember { known }
                         AnimatedVisibility(film != null && more, enter = if (atOnce) EnterTransition.None else fadeIn(Motion.fade()), exit = fadeOut(Motion.quickFade())) { film?.let { f -> Column(Modifier.widthIn(max = 720.dp)) {
                             Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (f.rating.isNotEmpty()) { Icon(painterResource(R.drawable.ic_star), null, Modifier.size(16.dp), tint = Glow); Text(f.rating + " IMDb", Modifier.padding(start = 4.dp, end = 12.dp), color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                                if (f.rating.isNotEmpty()) { Icon(painterResource(R.drawable.ic_star), null, Modifier.size(16.dp), tint = StarGold); Text(f.rating + " IMDb", Modifier.padding(start = 4.dp, end = 12.dp), color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Bold) }
                                 Text(f.genres, color = Quiet, fontSize = 14.sp, maxLines = 1)
                             }
                             if (f.about.isNotEmpty()) Text(f.about, Modifier.padding(top = 3.dp), color = Paper.copy(alpha = 0.82f), fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -809,7 +809,8 @@ private fun TvOptions(go: (Place) -> Unit) {
                         OptionRow("Player buttons", TvButton.entries.count { !it.shown }.let { if (it == 0) "All shown" else "$it hidden" }, false) { go(Place.Buttons) }
                     }
                     3 -> {
-                        OptionRow("Statistics", watchTime(remember { Stats.summary().total }), false, f) { stats = true }
+                        if (Prefs.statsOn) OptionRow("Statistics", watchTime(remember { Stats.summary().total }), false, f) { stats = true }
+                        OptionRow("Watch statistics", onOff(Prefs.statsOn), false, if (Prefs.statsOn) Modifier else f) { Prefs.statsOn = !Prefs.statsOn }
                         OptionRow("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}", false) { go(Place.Hidden) }
                         OptionRow("Open a video link", null, false) { link = true }
                     }
