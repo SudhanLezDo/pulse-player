@@ -36,7 +36,7 @@ object Intro {
     private const val MS = HOP * 1000.0 / RATE
     private const val HEAD = 10 * 60_000L
     private const val TAIL = 6 * 60_000L
-    private const val VERSION = 1
+    private const val VERSION = 2 // 2: Dolby and DTS read through mpv, and dark end credits, so older "nothing found" answers are asked again
 
     /** One quiet thread at low priority, so the picture never waits for it. */
     val worker = Executors.newSingleThreadExecutor { r -> Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "intro") }.asCoroutineDispatcher()
@@ -95,6 +95,8 @@ object Intro {
             if (m.credits < 0) common(tail(path), tail(other), 10_000, TAIL - 20_000)?.let { (a, b) -> m = m.copy(credits = a.first); t = t.copy(credits = b.first) }
             if (t != theirs) save(other, t, tried(other))
         }
+        // No shared end music: where the picture turns into names on black
+        if (m.credits < 0) darkCredits(path).takeIf { it > 0 }?.let { m = m.copy(credits = it) }
         save(path, m, mates.size)
         log("marks " + File(path).name + ": " + m + " (mates " + mates.size + ")")
         return saved(path)
@@ -140,11 +142,71 @@ object Intro {
 
     private fun read(path: String, end: Boolean): Print? = runCatching {
         val t = System.currentTimeMillis()
-        val p = pcm(path, end)?.let { (start, s) -> print(start, s) }
+        // The phone's own decoders first (quick); Dolby, DTS and the like that the phone cannot read go through the app's own (mpv's)
+        val phone = runCatching { pcm(path, end) }.onFailure { log("phone decoder: $it") }.getOrNull()?.takeIf { it.second.size > RATE * 60 }
+        val sound = phone ?: runCatching { pcmMpv(path, end) }.onFailure { log("mpv decoder: $it") }.getOrNull()
+        val p = sound?.let { (start, s) -> print(start, s) }
         val took = System.currentTimeMillis() - t
-        log("read " + File(path).name + " end=" + end + " frames=" + p?.hash?.size + " loud=" + p?.loud?.count { it } + " in " + took + " ms")
+        log("read " + File(path).name + " end=" + end + " by=" + (if (phone != null) "phone" else "mpv") + " frames=" + p?.hash?.size + " loud=" + p?.loud?.count { it } + " in " + took + " ms")
         p
     }.onFailure { log("read failed " + File(path).name + ": " + it) }.getOrNull()
+
+    /** The same sound through a second, hidden mpv: no picture, sound written to a file as fast as it decodes. */
+    private fun pcmMpv(path: String, end: Boolean): Pair<Long, FloatArray>? {
+        val out = File(appContext.cacheDir, if (end) "intro-tail.raw" else "intro-head.raw")
+        out.delete()
+        val mpv = dev.jdtech.mpv.MPVLib.create(appContext) ?: return null
+        try {
+            listOf("config" to "no", "load-scripts" to "no", "ytdl" to "no", "input-default-bindings" to "no", "terminal" to "no",
+                "vid" to "no", "sid" to "no", "ao" to "pcm", "ao-pcm-file" to out.path, "ao-pcm-waveheader" to "no",
+                "audio-format" to "s16", "audio-channels" to "mono", "audio-samplerate" to "$RATE", "audio-pitch-correction" to "no",
+                "untimed" to "yes", "idle" to "yes", "keep-open" to "no", "hr-seek" to "yes",
+                "start" to (if (end) "-${TAIL / 1000}" else "0"), "length" to "${(if (end) TAIL else HEAD) / 1000}")
+                .forEach { (k, v) -> mpv.setOptionString(k, v) }
+            mpv.init()
+            mpv.command(arrayOf("loadfile", path))
+            var duration = 0.0; var started = false
+            val begun = System.currentTimeMillis()
+            while (System.currentTimeMillis() - begun < 180_000) {
+                Thread.sleep(100)
+                mpv.getPropertyDouble("duration")?.let { if (it > 0) duration = it }
+                val idle = mpv.getPropertyBoolean("idle-active") == true
+                if (!idle) started = true
+                if (started && idle) break
+                if (!started && System.currentTimeMillis() - begun > 15_000) return null // the file did not open
+            }
+            if (end && duration * 1000 < TAIL + 60_000) return null
+            if (!out.exists() || out.length() < RATE * 2 * 30) return null
+            val shorts = java.nio.ByteBuffer.wrap(out.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val s = FloatArray(shorts.remaining()) { shorts.get(it) / 32768f }
+            return (if (end) (duration * 1000).toLong() - TAIL else 0L) to s
+        } finally { runCatching { mpv.destroy() }; out.delete() }
+    }
+
+    /**
+     * Where the end credits begin when their music is not shared: from the end back, while the picture stays dark
+     * (white names on black). Null-like -1 when the end is not dark.
+     */
+    private fun darkCredits(path: String): Long {
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(path)
+            val dur = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return -1
+            if (dur < 8 * 60_000) return -1
+            var t = dur - 4_000; var start = -1L; var misses = 0
+            while (t > dur - 6 * 60_000) {
+                val f = (if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(t * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 64, 36)
+                    else r.getFrameAtTime(t * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)) ?: break
+                val small = android.graphics.Bitmap.createScaledBitmap(f, 32, 18, true)
+                var dark = 0
+                for (y in 0 until 18) for (x in 0 until 32) { val c = small.getPixel(x, y); if ((((c shr 16) and 255) * 3 + ((c shr 8) and 255) * 6 + (c and 255)) / 10 < 40) dark++ }
+                if (dark >= 32 * 18 * 85 / 100) { start = t; misses = 0 } else if (++misses >= 2) break
+                t -= 5_000
+            }
+            log("dark end of " + File(path).name + ": " + start)
+            return if (start > 0 && dur - start >= 20_000) start else -1
+        } catch (e: Exception) { return -1 } finally { runCatching { r.release() } }
+    }
     private fun log(s: String) { android.util.Log.i("PulseIntro", s) }
 
     private fun print(start: Long, s: FloatArray): Print? {

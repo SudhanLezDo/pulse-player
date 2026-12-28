@@ -1,7 +1,7 @@
 {
-  "versionCode": 47,
-  "versionName": "0.8.8",
+  "versionCode": 48,
+  "versionName": "0.8.9",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "5ecb838106e56fa0d77a742201d29e144a01d6be2c6c5930fe1e6bb9434c3bb9",
-  "notes": "Skip intro: series episodes show a Skip intro button during the intro, found on your phone by matching the theme music between episodes. At the end credits a card counts down to the next episode, with Play now and Cancel."
+  "sha256": "a7a4f61f53b85697cb57324442d6181877be3f683f5b07e07dad12823ee11d15",
+  "notes": "Skip intro now works with Dolby and DTS sound too, using the app's own decoders. The next episode card comes when the end credits start, found from their music or from names on a black screen."
 }
