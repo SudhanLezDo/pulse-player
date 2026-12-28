@@ -21,6 +21,12 @@ class App : Application() {
         Prefs.sp = getSharedPreferences("settings", MODE_PRIVATE)
         migrateAccent()
         if (Prefs.accent == WALLPAPER_ACCENT) { Prefs.dynamic = true; Prefs.accent = 0 } // 0.8.0 had it as a swatch
+        // "Watched" came in 0.8.4: badge choices saved before it get it switched on once, like a new install
+        if (!Prefs.sp.getBoolean("watchedBadge", false)) {
+            if ("watched" !in Prefs.seriesBadges.split(",")) Prefs.seriesBadges = (Prefs.seriesBadges.split(",").filter { it.isNotEmpty() } + "watched").joinToString(",")
+            if ("watched" !in Prefs.moviesBadges.split(",")) Prefs.moviesBadges = (Prefs.moviesBadges.split(",").filter { it.isNotEmpty() } + "watched").joinToString(",")
+            Prefs.sp.edit().putBoolean("watchedBadge", true).apply()
+        }
         Resume.sp = getSharedPreferences("resume", MODE_PRIVATE)
         ZoomStore.sp = getSharedPreferences("zoom", MODE_PRIVATE)
         BarStore.sp = getSharedPreferences("bars", MODE_PRIVATE)
@@ -91,8 +97,8 @@ object Prefs {
     var folderColumns by Pref("folderColumns", 2)
     var episodeView by Pref("episodeView", 0)    // and for the episodes of a show
     var episodeColumns by Pref("episodeColumns", 2)
-    var seriesRows by Pref("seriesRows", 2)      // on the Watch page: 0 = one row to swipe, 1 to 3 rows, 9 = all
-    var movieRows by Pref("movieRows", 2)
+    var seriesRows by Pref("seriesRows", 0)      // on the Watch page: 0 = one row to swipe (the default for new installs), 1 to 3 rows, 9 = all
+    var movieRows by Pref("movieRows", 0)
     var allOpen by Pref("allOpen", false)        // "All videos" on the Watch page is unfolded
     var tvView by Pref("tvView", 1)              // pages on the TV: 0 list, 1 cards
     var tvColumns by Pref("tvColumns", 4)

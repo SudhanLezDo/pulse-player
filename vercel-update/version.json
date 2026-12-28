@@ -1,7 +1,7 @@
 {
-  "versionCode": 43,
-  "versionName": "0.8.4",
+  "versionCode": 44,
+  "versionName": "0.8.5",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "a0e01ac8e61d70e47347e7203ec171f707e2113556cdd9f816e7260aa5d7114d",
-  "notes": "Poster badges rearranged: quality and rating on top, size and watched % below. Episode ratings and sizes in the series page. Cleaner player buttons without backgrounds."
+  "sha256": "5cca00c5a9ece3faf5bd1dc58ee4dfdb081897e37fd3562f8a113190e2cf63b0",
+  "notes": "New installs show Series and Movies as one row to swipe, with posters and every badge on."
 }
