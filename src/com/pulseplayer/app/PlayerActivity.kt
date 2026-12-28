@@ -593,7 +593,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         requestedOrientation = if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
     private val hideLock = Runnable { lockShown = false }
-    fun showLock() { lockShown = true; root.removeCallbacks(hideLock); root.postDelayed(hideLock, 3000) }
+    fun showLock() { lockShown = true; root.removeCallbacks(hideLock); root.postDelayed(hideLock, 2000) }
     fun lock(on: Boolean) { locked = on; if (on) showLock() else lockShown = false; show(if (on) Screen.HIDDEN else Screen.CONTROLS) }
     fun changeSubDelay(v: Long) { subDelay = v.coerceIn(-SUB_DELAY, SUB_DELAY); ShowStore.delayChanged(uri, "sub", subDelay); engine?.setSubtitleDelay(subDelay) }
     fun changeAudioDelay(v: Long) { audioDelay = v.coerceIn(-AUDIO_DELAY, AUDIO_DELAY); ShowStore.delayChanged(uri, "audio", audioDelay); engine?.setAudioDelay(audioDelay) }
@@ -712,7 +712,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         lifecycleScope.launch { val d = Details.read(this@PlayerActivity, path); if (uri == path) info = d }
     }
     fun openPanel(p: Panel) { panel = p; show(Screen.PANEL) }
-    fun wake() { root.removeCallbacks(hide); root.postDelayed(hide, 4000) }
+    fun wake() { root.removeCallbacks(hide); root.postDelayed(hide, if (isTv) 4000 else 2500) }
     fun toast(text: String) { message = text; root.removeCallbacks(clearMessage); root.postDelayed(clearMessage, 2500) }
 
     fun back() {

@@ -44,7 +44,8 @@ enum class Control(val label: String, val icon: Int) {
     STATS("Statistics", R.drawable.ic_insights) // how often and how long this video was watched
 }
 /** TITLE: right after the title (the user wanted buttons there too); TOP: at the right before the ⋮. */
-enum class Zone(val most: Int) { TOP(4), LEFT(3), RIGHT(3), MENU(99), TITLE(2) }
+// The top row takes more than fit on a narrow screen: the player shows what fits and moves the rest into ⋮
+enum class Zone(val most: Int) { TOP(6), LEFT(3), RIGHT(3), MENU(99), TITLE(3) }
 
 /** Where each button is. Saved as "TOP:QUEUE,SOUND;LEFT:…"; buttons that are not mentioned are in the menu. */
 object Layout {
@@ -140,13 +141,13 @@ fun ButtonEditor(modifier: Modifier = Modifier) {
     Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
         Column {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF20262B)).padding(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_arrow_back), null, Modifier.size(20.dp), tint = Color(0x80FFFFFF))
-                    Text("Title", Modifier.padding(start = 10.dp, end = 6.dp), color = Color(0x80FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Row(Modifier.zone(Zone.TITLE).widthIn(min = 48.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp)) { now.getValue(Zone.TITLE).forEach { key(it) { Piece(it, false) } } }
-                    Spacer(Modifier.weight(1f))
-                    Row(Modifier.zone(Zone.TOP).widthIn(min = 56.dp).heightIn(min = 40.dp), Arrangement.spacedBy(10.dp, Alignment.End)) { now.getValue(Zone.TOP).forEach { key(it) { Piece(it, false) } } }
-                    Icon(painterResource(R.drawable.ic_more_vert), null, Modifier.padding(start = 6.dp).size(20.dp), tint = Color(0x80FFFFFF))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    Icon(painterResource(R.drawable.ic_arrow_back), null, Modifier.padding(top = 14.dp).size(20.dp), tint = Color(0x80FFFFFF))
+                    Text("Title", Modifier.padding(start = 10.dp, end = 6.dp, top = 12.dp), color = Color(0x80FFFFFF), fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    FlowRow(Modifier.weight(1f, fill = false).zone(Zone.TITLE).widthIn(min = 48.dp).heightIn(min = 40.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) { now.getValue(Zone.TITLE).forEach { key(it) { Piece(it, false) } } }
+                    Spacer(Modifier.width(8.dp))
+                    FlowRow(Modifier.weight(1.6f).zone(Zone.TOP).heightIn(min = 40.dp), Arrangement.spacedBy(12.dp, Alignment.End), Arrangement.spacedBy(12.dp)) { now.getValue(Zone.TOP).forEach { key(it) { Piece(it, false) } } }
+                    Icon(painterResource(R.drawable.ic_more_vert), null, Modifier.padding(start = 6.dp, top = 14.dp).size(20.dp), tint = Color(0x80FFFFFF))
                 }
                 Icon(painterResource(R.drawable.ic_play_arrow), null, Modifier.align(Alignment.CenterHorizontally).padding(vertical = 26.dp).size(40.dp), tint = Color(0x80FFFFFF))
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {

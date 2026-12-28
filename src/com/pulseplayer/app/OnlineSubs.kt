@@ -100,6 +100,8 @@ object OnlineSubs {
     }
     /** The film or show with this name, or null when nothing fits. Call off the main thread. */
     fun lookup(title: String, series: Boolean, year: Int?): TitleMatch? = ranked(title, series, year).firstOrNull()?.takeIf { fits(it, title) }
+    /** Every film or show that could be meant, best first. */
+    fun candidates(title: String, series: Boolean, year: Int?): List<TitleMatch> = ranked(title, series, year).filter { fits(it, title) }
 
     /** The user picked another film or show with the same name. */
     suspend fun choose(path: String, m: TitleMatch) = work("Searching…") { load(m, VideoName.parse(words), path) }

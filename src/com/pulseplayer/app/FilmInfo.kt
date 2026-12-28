@@ -22,6 +22,8 @@ class Film(val year: String, val rating: String, val genres: String, val about: 
  */
 object FilmInfo {
     private const val DAY = 24 * 3600_000L
+    /** The seasons on the phone for each show (lower-case name): the show that has them is the one meant. */
+    val seasons = java.util.concurrent.ConcurrentHashMap<String, Set<Int>>()
 
     private fun file(ctx: Context, key: String): File {
         val id = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
@@ -61,16 +63,31 @@ object FilmInfo {
         if (f.exists()) {
             val old = if (f.length() == 0L) null else read(f)
             // Answers saved before posters were kept are asked again once, so the poster comes too
-            val keep = when { f.length() == 0L -> 1; old != null && old.rating.isEmpty() -> 2; !f.readText().contains("\"poster\"") || !f.readText().contains("\"ratings\"") -> 0; else -> 30 }
+            // A show chosen before the seasons were known (or for other seasons) is chosen again: Avatar got the new show with one season
+            val asked = if (series) need(title) else ""
+            val text = f.readText()
+            val keep = when { f.length() == 0L -> 1; old != null && old.rating.isEmpty() -> 2; !text.contains("\"poster\"") || !text.contains("\"ratings\"") -> 0
+                series && asked.isNotEmpty() && !text.contains("\"for\":\"$asked\"") -> 0; else -> 30 }
             if (age < keep * DAY) return@withContext old
         }
         try {
-            val m = OnlineSubs.lookup(title, series, year)
-            if (m == null) { f.writeText(""); return@withContext null }
-            val meta = OnlineSubs.get("${OnlineSubs.TITLES}/meta/${if (series) "series" else "movie"}/${m.id}.json").getJSONObject("meta")
-            f.writeText(short(meta).toString())
+            val all = OnlineSubs.candidates(title, series, year)
+            if (all.isEmpty()) { f.writeText(""); return@withContext null }
+            fun meta(m: TitleMatch) = OnlineSubs.get("${OnlineSubs.TITLES}/meta/${if (series) "series" else "movie"}/${m.id}.json").getJSONObject("meta")
+            // Several shows with one name (Avatar: the cartoon and the new one): the first that has every season on the phone
+            val want = if (series) seasons[title.lowercase()].orEmpty() else emptySet()
+            var meta = meta(all.first())
+            if (want.isNotEmpty() && !has(meta, want)) all.drop(1).take(3).firstNotNullOfOrNull { m -> runCatching { meta(m) }.getOrNull()?.takeIf { has(it, want) } }?.let { meta = it }
+            f.writeText(short(meta).put("for", if (series) need(title) else "").toString())
             read(f)
         } catch (e: CancellationException) { throw e } catch (e: Exception) { if (f.exists()) read(f) else null } // offline: the old answer is better than none
+    }
+
+    private fun need(title: String) = seasons[title.lowercase()].orEmpty().joinToString(",")
+    private fun has(meta: JSONObject, want: Set<Int>): Boolean {
+        val v = meta.optJSONArray("videos") ?: return false
+        val there = (0 until v.length()).map { v.getJSONObject(it).optInt("season") }.toSet()
+        return there.containsAll(want)
     }
 
     private fun JSONObject.text(key: String) = optString(key).takeIf { it != "null" }.orEmpty().trim()

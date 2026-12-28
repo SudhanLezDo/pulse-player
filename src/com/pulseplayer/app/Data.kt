@@ -68,7 +68,7 @@ object Prefs {
     lateinit var sp: SharedPreferences
     // Subtitles
     var subSize by Pref("subSize", 100)          // percent
-    var subFont by Pref("subFont", "System")
+    var subFont by Pref("subFont", "Inter") // the streaming apps' look
     var subBold by Pref("subBold", false)
     var subColor by Pref("subColor", 0xFFFFFFFF.toInt())
     var subEdge by Pref("subEdge", 1)            // 0 none, 1 outline, 2 shadow
@@ -99,6 +99,10 @@ object Prefs {
     var episodeColumns by Pref("episodeColumns", 2)
     var seriesRows by Pref("seriesRows", 0)      // on the Watch page: 0 = one row to swipe (the default for new installs), 1 to 3 rows, 9 = all
     var movieRows by Pref("movieRows", 0)
+    var seriesCols by Pref("seriesCols", 0)     // posters side by side in the grid: 0 = as many as fit (3 on a phone)
+    var movieCols by Pref("movieCols", 0)
+    var seriesList by Pref("seriesList", false)  // the shelf as a list (small poster, name, facts) instead of a grid
+    var moviesList by Pref("moviesList", false)
     var allOpen by Pref("allOpen", false)        // "All videos" on the Watch page is unfolded
     var tvView by Pref("tvView", 1)              // pages on the TV: 0 list, 1 cards
     var tvColumns by Pref("tvColumns", 4)
@@ -139,12 +143,12 @@ object Seen {
 
 /** Episodes of one show, found by their file names. */
 /** [version]: set when the same show is there twice in different qualities (or folders): each is its own series, with the same title. */
-class Series(val title: String, val episodes: List<VideoItem>, val version: String? = null) {
+class Series(val title: String, val episodes: List<VideoItem>, val version: String? = null, private val showYear: Int? = null) {
     /** Unique among the series: lists, pages and keys use it; [title] stays the show's name for ratings, posters and statistics. */
     val id: String get() = title + (version?.let { " · $it" } ?: "")
     /** Where to go on: the episode in progress, else the first one not finished. */
     val next: VideoItem get() = episodes.filter { Resume.get(it.path) != null }.maxByOrNull { Resume.get(it.path)!!.time } ?: episodes.firstOrNull { !Seen.finished(it.path) } ?: episodes.first()
-    val year: Int? get() = episodes.firstNotNullOfOrNull { it.name.year } ?: VideoName.parse(episodes.first().path.substringBeforeLast('/').substringAfterLast('/')).year
+    val year: Int? get() = showYear ?: episodes.firstNotNullOfOrNull { it.name.year } ?: VideoName.parse(episodes.first().path.substringBeforeLast('/').substringAfterLast('/')).year
     /** "5 episodes (3 to 7)" when the first ones are missing, so nobody takes the numbers for a mistake. */
     val count: String get() {
         val n = episodes.mapNotNull { it.name.episode }
@@ -298,6 +302,9 @@ object Fonts {
     lateinit var dir: File
     /** name shown -> (asset file, family name used by mpv) */
     private val bundled = linkedMapOf(
+        // The streaming apps draw subtitles in their own fonts (Netflix Sans, Amazon Ember, SF Pro), which may not be shipped by others;
+        // Inter is the free font closest to them, in the semi-bold weight their subtitles have
+        "Inter" to ("Inter-SemiBold.ttf" to "Inter SemiBold"),
         "Poppins" to ("Poppins-Medium.ttf" to "Poppins Medium"),
         "Lato Bold" to ("Lato-Bold.ttf" to "Lato"),
         "Fira Sans" to ("FiraSans-Medium.ttf" to "Fira Sans Medium"),
@@ -329,7 +336,7 @@ object Fonts {
         }
     }
 
-    fun names(): List<String> = system.keys.toList() + bundled.keys + userFonts().map { it.name.removePrefix("user-") }
+    fun names(): List<String> = listOf("Inter") + system.keys + bundled.keys.drop(1) + userFonts().map { it.name.removePrefix("user-") }
     private fun userFonts() = dir.listFiles { f -> f.name.startsWith("user-") }?.sorted().orEmpty()
 
     fun typeface(name: String, bold: Boolean): Typeface {
@@ -416,8 +423,15 @@ object Library {
     }
 
     fun series(videos: List<VideoItem>): List<Series> = videos.filter { it.name.episode != null }
-        .groupBy { it.name.title.lowercase() }.values.flatMap { versions(it) }.filter { it.second.size > 1 }
-        .map { (v, list) -> Series(list.first().name.title, list.sortedWith(compareBy({ it.name.season }, { it.name.episode })), v) }
+        .groupBy { it.name.title.lowercase() }.values.flatMap { g ->
+            // Every version of a show has the same name, year and seasons, so all of them are looked up as one show
+            // (two copies of Avatar got two different IMDb ratings: one folder named the year, the other did not)
+            val title = g.first().name.title
+            val year = g.firstNotNullOfOrNull { it.name.year } ?: g.firstNotNullOfOrNull { VideoName.parse(it.path.substringBeforeLast('/').substringAfterLast('/')).year }
+            FilmInfo.seasons[title.lowercase()] = g.map { it.name.season ?: 1 }.toSortedSet()
+            versions(g).map { (v, list) -> Triple(v, list, title to year) }
+        }.filter { it.second.size > 1 }
+        .map { (v, list, ty) -> Series(ty.first, list.sortedWith(compareBy({ it.name.season }, { it.name.episode })), v, ty.second) }
 
     /**
      * One show can be on the phone twice (the user downloaded it in two qualities): then every episode came twice in one series.

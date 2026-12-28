@@ -45,6 +45,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -260,8 +261,21 @@ private fun SlideToUnlock(touched: () -> Unit, open: () -> Unit) {
 private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().background(Color(0x59000000))) {
     val way = p.turn?.way ?: 1
     val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val light = Motion.fade<Float>(); val out = Motion.quickFade<Float>()
-    Row(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Clean: no backgrounds behind the buttons, top and bottom (the user preferred it; the dark shade keeps them readable)
+    var whole by remember { mutableStateOf(false) } // the full title, shown after holding it
+    LaunchedEffect(whole) { if (whole) { kotlinx.coroutines.delay(4000); whole = false } }
+    Column(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // As many placed buttons as fit beside a readable piece of the title; the others wait in the ⋮ menu (there is no fixed limit any more)
+        val titled = remember(Prefs.buttons, p.list.size, p.canShrink, p.balance, p.onMpv) { Layout.of(Zone.TITLE).filter { usable(p, it) } }
+        val topped = remember(Prefs.buttons, p.list.size, p.canShrink, p.balance, p.onMpv) { Layout.of(Zone.TOP).filter { usable(p, it) } }
+        var room = maxWidth - 44.dp * 2 - 140.dp
+        var fit = 0
+        for (c in titled + topped) { val w = if (c == Control.CLOCK) 70.dp else 44.dp; if (w > room) break; room -= w; fit++ }
+        val shownTitle = titled.take(fit); val shownTop = topped.take((fit - titled.size).coerceAtLeast(0))
+        val spill = (titled + topped).drop(fit)
+        SideEffect { if (TopSpill.list != spill) TopSpill.list = spill }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // The whole top row is plain (the user's choice); only the buttons at the bottom have the frosted round background
         Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
         // The title, then the buttons placed next to it (Zone.TITLE); the rest of the row pushes the top buttons to the right
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -269,16 +283,23 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
             (slideInHorizontally(place) { way * it / 4 } + fadeIn(light)) togetherWith (slideOutHorizontally(place) { -way * it / 4 } + fadeOut(out))
         }, label = "title") { (title, number) ->
             val name = remember(title) { VideoName.parse(title) }
-            // One line: the title, then the season and episode (the "2 of 4" count is gone; the user wanted it all in one line)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name.title, Modifier.weight(1f, fill = false), color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                episodeText(name)?.let { Text("  ·  $it", color = Color(0xCCFFFFFF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
+            // One line, all white: the title, then the season and episode. Too long: it ends in "…", and holding it shows it whole
+            Row(Modifier.pointerInput(Unit) { detectTapGestures(onLongPress = { whole = true }) }, verticalAlignment = Alignment.CenterVertically) {
+                Text(name.title, Modifier.weight(1f, fill = false), color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false), lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)))
+                episodeText(name)?.let { Text("  ·  $it", color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false), lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both))) }
             }
         }
-        Row { remember(Prefs.buttons) { Layout.of(Zone.TITLE) }.forEach { ControlButton(p, it, round = false) } }
+        Row(Modifier.padding(end = 6.dp)) { shownTitle.forEach { ControlButton(p, it, round = false) } }
         }
-        remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
+        Row { shownTop.forEach { ControlButton(p, it, round = false) } }
         Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
+    }
+    }
+    AnimatedVisibility(whole, enter = Motion.popIn(0.9f), exit = Motion.popOut()) {
+        val name = remember(p.title) { VideoName.parse(p.title) }
+        Text(listOfNotNull(name.title, episodeText(name)).joinToString("  ·  "), Modifier.padding(start = 50.dp, end = 50.dp, top = 4.dp).pane(RoundedCornerShape(18.dp)).clickable { whole = false }.padding(14.dp, 10.dp),
+            color = Color.White, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+    }
     }
     if (!p.buffering || p.turn != null) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
         if (p.list.size > 1) Tap(R.drawable.ic_skip_previous, "Previous video", Modifier.pop(1).alpha(if (p.hasPrevious) 1f else 0.35f), 30.dp) { p.skip(-1) }
@@ -304,9 +325,9 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
         if (p.scrubbing) SeekPreview(p, if (wide) 190.dp else 150.dp, Modifier.padding(horizontal = 44.dp).padding(bottom = 6.dp))
         AnimatedVisibility(full, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                places.getValue(Zone.LEFT).forEach { ControlButton(p, it, round = false) }
+                places.getValue(Zone.LEFT).forEach { ControlButton(p, it, round = true) }
                 Spacer(Modifier.weight(1f))
-                places.getValue(Zone.RIGHT).forEach { ControlButton(p, it, round = false) }
+                places.getValue(Zone.RIGHT).forEach { ControlButton(p, it, round = true) }
             }
         }
         // The seek bar stands alone at the bottom, without a panel around it
@@ -373,6 +394,9 @@ private fun SubtitleFrame(p: PlayerActivity) {
     Text(name, Modifier.padding(end = 6.dp), color = OnGlow, fontSize = 14.sp, fontWeight = FontWeight.Medium); Rolling("$v%", v.toFloat(), OnGlow, 14.sp)
 }
 
+/** Placed top buttons that did not fit beside the title: they are shown in the ⋮ menu instead. */
+private object TopSpill { var list by mutableStateOf<List<Control>>(emptyList()) }
+
 @Composable private fun Round(content: @Composable () -> Unit) = Box(Modifier.pane(CircleShape)) { content() }
 
 // Digits of equal width and a fixed least width: a time that got wider or narrower while dragging resized the seek bar between them,
@@ -433,7 +457,7 @@ fun SliderLine(name: String, value: String, v: Float, range: ClosedFloatingPoint
     }
 }
 /** One small step, for values that must be exact. */
-@Composable private fun StepButton(icon: Int, name: String, onClick: () -> Unit) =
+@Composable internal fun StepButton(icon: Int, name: String, onClick: () -> Unit) =
     Box(Modifier.size(38.dp).press(CircleShape, name, 0.84f, onClick = onClick).background(palette.chip, CircleShape), contentAlignment = Alignment.Center) {
         Icon(painterResource(icon), null, Modifier.size(20.dp), tint = Paper)
     }
@@ -517,7 +541,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
             }
             Panel.MORE -> item {
                 // Buttons that were moved out of the player; speed and sleep timer are below anyway
-                val rest = Layout.of(Zone.MENU).filter { it != Control.SPEED && it != Control.SLEEP && it != Control.CLOCK && usable(p, it) }
+                val rest = (TopSpill.list + Layout.of(Zone.MENU)).distinct().filter { it != Control.SPEED && it != Control.SLEEP && it != Control.CLOCK && usable(p, it) }
                 if (rest.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                     rest.forEach { c ->
                         Row(Modifier.press(CircleShape, c.label) { act(p, c) }.background(palette.chip).padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -574,9 +598,12 @@ fun SubtitleStyle(changed: () -> Unit) = Column {
     Row(Modifier.padding(vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
         subtitleColors.forEach { (name, c) ->
             val on = Prefs.subColor == c.toInt()
-            val ring by animateDpAsState(if (on) 3.dp else 0.dp, Motion.quick(), label = "ring")
-            val t by animateFloatAsState(if (on) 1f else 0f, Motion.quick(), label = "dot")
-            Box(Modifier.size(36.dp).press(CircleShape, name, 0.85f) { set { Prefs.subColor = c.toInt() } }.border(ring.coerceAtLeast(0.dp), if (ring > 0.2.dp) Glow else Color.Transparent, Morph(CircleShape, t)).padding(6.dp).clip(Morph(CircleShape, t)).background(Color(c)))
+            // The chosen colour carries a small check (the accent ring around it did not look good)
+            val mark by animateFloatAsState(if (on) 1f else 0f, Motion.quick(), label = "check")
+            val light = Color(c).luminance() > 0.5f
+            Box(Modifier.size(36.dp).press(CircleShape, name, 0.85f) { set { Prefs.subColor = c.toInt() } }.padding(3.dp).clip(CircleShape).background(Color(c)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp).graphicsLayer { scaleX = mark; scaleY = mark; alpha = mark }, tint = if (light) Color.Black else Color.White)
+            }
         }
     }
     ChipRow {

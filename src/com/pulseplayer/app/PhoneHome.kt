@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
@@ -303,8 +304,8 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
     val open = !folds || AllVideos.open
     // An empty search shows nothing yet: only what matches the words is listed
     val waiting = searching && words.isBlank()
-    val columns = posterColumns()
-    val wide = wideColumns()
+    val seriesCols = shelfColumns(Shelf.SERIES)
+    val movieCols = shelfColumns(Shelf.MOVIES)
     val broad = breadth()
     Page {
         item {
@@ -337,14 +338,16 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
             Box(Modifier.animateItem(fadeInSpec = null, placementSpec = Motion.normal(), fadeOutSpec = null).arrive().graphicsLayer { alpha = 1f - gone; translationX = -gone * size.width * 0.35f; val s = 1f - gone * 0.06f; scaleX = s; scaleY = s }) { Continue(d.recent.take(8), d.byPath) }
         }
         if (quiet && d.series.isNotEmpty()) {
-            item(key = "seriesHead") { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }, Prefs.seriesWide, { Prefs.seriesWide = it }) { all(Shelf.SERIES) } }
+            item(key = "seriesHead") { ShelfHeader(Shelf.SERIES, d.series.size) { all(Shelf.SERIES) } }
             if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.id }) { i, s -> PosterSeries(s, Modifier.width(if (Prefs.seriesWide) 220.dp else 132.dp).arrive(i + 1), show) } } }
-            else posters("s", d.series, { it.id }, if (Prefs.seriesWide) wide else columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
+            else if (Prefs.seriesList) itemsIndexed(d.series.take(if (Prefs.seriesRows >= 9) d.series.size else Prefs.seriesRows), key = { _, s -> "ls" + s.id }) { i, s -> Box(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i + 1)) { LineSeries(s, show) } }
+            else posters("s", d.series, { it.id }, seriesCols, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
         }
         if (quiet && d.movies.isNotEmpty()) {
-            item(key = "moviesHead") { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }, Prefs.moviesWide, { Prefs.moviesWide = it }) { all(Shelf.MOVIES) } }
+            item(key = "moviesHead") { ShelfHeader(Shelf.MOVIES, d.movies.size) { all(Shelf.MOVIES) } }
             if (Prefs.movieRows == 0) item { Swipe { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.width(if (Prefs.moviesWide) 220.dp else 132.dp).arrive(i + 2)) } } }
-            else posters("m", d.movies, { it.path }, if (Prefs.moviesWide) wide else columns, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
+            else if (Prefs.moviesList) itemsIndexed(d.movies.take(if (Prefs.movieRows >= 9) d.movies.size else Prefs.movieRows), key = { _, v -> "lm" + v.path }) { i, v -> Box(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i + 2)) { LineVideo(v) } }
+            else posters("m", d.movies, { it.path }, movieCols, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
         }
         if (!waiting) item {
             Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 4.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -500,30 +503,110 @@ private fun HeaderName(name: String, count: Int, turn: Float, say: String, onCli
 
 /** A tap on the name opens the page with all of them; the small icon chooses how many are shown here. */
 @Composable
-private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Unit, wide: Boolean, setWide: (Boolean) -> Unit, all: () -> Unit) {
+private fun ShelfHeader(kind: Shelf, count: Int, all: () -> Unit) {
     var choosing by remember { mutableStateOf(false) }
+    val series = kind == Shelf.SERIES
+    val rows = if (series) Prefs.seriesRows else Prefs.movieRows
+    val wide = if (series) Prefs.seriesWide else Prefs.moviesWide
+    val list = if (series) Prefs.seriesList else Prefs.moviesList
+    fun setRows(n: Int) { if (series) Prefs.seriesRows = n else Prefs.movieRows = n }
+    fun setCols(n: Int) { if (series) Prefs.seriesCols = n else Prefs.movieCols = n }
+    fun setWide(w: Boolean) { if (series) Prefs.seriesWide = w else Prefs.moviesWide = w; setCols(0) } // the other shape starts with as many as fit
     if (choosing) Sheet(kind.label, { choosing = false }) { leave ->
-        androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            listOf(0 to "Swipe sideways", 1 to "1 row", 2 to "2 rows", 3 to "3 rows", 9 to "All").forEach { (n, label) -> Chip(label, rows == n) { setRows(n) } }
+        // In order: how they are laid out, then (for a grid) how many side by side and how many rows, the shape, what is on the pictures
+        @Composable fun Part(name: String, chips: @Composable () -> Unit) {
+            Text(name, Modifier.padding(top = 10.dp, bottom = 2.dp), color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) { chips() }
         }
-        // The shape of the pictures: tall posters, or wide like Continue watching
-        androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            Chip("Posters", !wide) { setWide(false) }; Chip("Wide", wide) { setWide(true) }
+        fun setList(l: Boolean) { if (series) Prefs.seriesList = l else Prefs.moviesList = l }
+        Part("Layout") {
+            Chip("Swipe sideways", rows == 0) { setRows(0) }
+            Chip("Grid", rows != 0 && !list) { setList(false); if (rows == 0) setRows(2) }
+            Chip("List", rows != 0 && list) { setList(true); if (rows == 0) setRows(3) }
+        }
+        val show = Motion.normal<androidx.compose.ui.unit.IntSize>()
+        // − and +: a phone takes at most 3 posters side by side (4 looked squeezed), a tablet as many as fit; rows go 1 to 5, then All
+        AnimatedVisibility(rows != 0 && !list, enter = expandVertically(show) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
+            val now = shelfColumns(kind)
+            // An empty place as wide as All at its end, so its − and + stand right above those of Rows
+            Stepper("Columns", "$now", now > 1, now < mostColumns(wide), { setCols(now - 1) }, { setCols(now + 1) }) {
+                Box(Modifier.padding(start = 10.dp).alpha(0f).clearAndSetSemantics { }) { Chip("All", false) { } }
+            }
+        }
+        AnimatedVisibility(rows != 0, enter = expandVertically(show) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
+            // 1 to 5 with − and +, and All as its own button beside them (while All is on, the number is dimmed and − or + leave it)
+            val all = rows >= 9
+            Stepper("Rows", if (all) "5" else "$rows", all || rows > 1, all || rows < 5, { setRows(if (all) 4 else rows - 1) }, { setRows(if (all) 5 else rows + 1) }, dim = all) {
+                Box(Modifier.padding(start = 10.dp)) { Chip("All", all) { setRows(if (all) 5 else 9) } }
+            }
+        }
+        // The shape of the pictures: tall posters, or wide like Continue watching (a list always has small posters)
+        AnimatedVisibility(!(rows != 0 && list), enter = expandVertically(show) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
+            Column { Part("Picture") { Chip("Posters", !wide) { setWide(false) }; Chip("Wide", wide) { setWide(true) } } }
         }
         // What the pictures show: each can be turned off
-        val pref = if (kind == Shelf.SERIES) Prefs.seriesBadges else Prefs.moviesBadges
-        fun flip(b: String) { val now = pref.split(",").filter { it.isNotEmpty() }.toMutableSet(); if (!now.add(b)) now.remove(b); val v = listOf("rating", "quality", "size", "watched").filter { it in now }.joinToString(","); if (kind == Shelf.SERIES) Prefs.seriesBadges = v else Prefs.moviesBadges = v }
-        androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            listOf("quality" to "Quality", "rating" to "Rating", "size" to "Size", "watched" to "Watched").forEach { (k, label) -> Chip(label, k in pref.split(",")) { flip(k) } }
-        }
+        val pref = if (series) Prefs.seriesBadges else Prefs.moviesBadges
+        fun flip(b: String) { val now = pref.split(",").filter { it.isNotEmpty() }.toMutableSet(); if (!now.add(b)) now.remove(b); val v = listOf("rating", "quality", "size", "watched").filter { it in now }.joinToString(","); if (series) Prefs.seriesBadges = v else Prefs.moviesBadges = v }
+        Part("On the picture") { listOf("quality" to "Quality", "rating" to "Rating", "size" to "Size", "watched" to "Watched").forEach { (k, label) -> Chip(label, k in pref.split(",")) { flip(k) } } }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
     }
     Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
         HeaderName(kind.label, count, 0f, "Show all " + kind.label.lowercase(), all)
         Spacer(Modifier.weight(1f))
         // The same plain white icon as the view and sort buttons of All videos; its picture is the layout it has now
-        RoundIcon(when (rows) { 0 -> R.drawable.ic_view_list; 9 -> R.drawable.ic_grid_view; else -> R.drawable.ic_view_agenda }, "Layout of " + kind.label.lowercase()) { choosing = true }
+        RoundIcon(when { rows == 0 -> R.drawable.ic_view_agenda; list -> R.drawable.ic_view_list; else -> R.drawable.ic_grid_view }, "Layout of " + kind.label.lowercase()) { choosing = true }
     }
+}
+
+/** Posters side by side in a shelf's grid: the user's choice, else as many as fit. */
+@Composable private fun shelfColumns(kind: Shelf): Int {
+    val chosen = if (kind == Shelf.SERIES) Prefs.seriesCols else Prefs.movieCols
+    val wide = if (kind == Shelf.SERIES) Prefs.seriesWide else Prefs.moviesWide
+    return if (chosen > 0) chosen.coerceAtMost(mostColumns(wide)) else if (wide) wideColumns() else posterColumns()
+}
+/** The most side by side: 3 posters on a phone, more on a tablet. */
+@Composable private fun mostColumns(wide: Boolean) = if (wide) wideColumns() else posterColumns()
+
+/** A name, then − value +. */
+@Composable private fun Stepper(name: String, value: String, less: Boolean, more: Boolean, down: () -> Unit, up: () -> Unit, dim: Boolean = false, after: @Composable () -> Unit = {}) =
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), color = Quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Box(Modifier.alpha(if (less) 1f else 0.35f)) { StepButton(R.drawable.ic_remove, "Fewer " + name.lowercase()) { if (less) down() } }
+        Box(Modifier.widthIn(min = 52.dp).alpha(if (dim) 0.35f else 1f), contentAlignment = Alignment.Center) { Rolling(value, value.toFloatOrNull() ?: 99f, Paper, 17.sp) }
+        Box(Modifier.alpha(if (more) 1f else 0.35f)) { StepButton(R.drawable.ic_add, "More " + name.lowercase()) { if (more) up() } }
+        after()
+    }
+
+/** A shelf as a list: small poster, name, facts and how much is watched. */
+@Composable
+private fun ShelfLine(picture: String, art: ImageBitmap?, title: String, detail: String, rating: String?, share: Float, new: Boolean, spot: Modifier, onHold: () -> Unit, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().press(RoundedCornerShape(20.dp), onHold = onHold, onClick = onClick).padding(20.dp, 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(64.dp).aspectRatio(0.72f).then(spot).clip(RoundedCornerShape(14.dp))) {
+            if (art != null) androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Thumb(picture, Modifier.fillMaxSize())
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(title, color = Paper, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, Modifier.padding(top = 3.dp), color = Quiet, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (rating != null) { Icon(painterResource(R.drawable.ic_star), null, Modifier.size(14.dp), tint = StarGold); Text(rating, Modifier.padding(start = 3.dp, end = 10.dp), color = Paper, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                if (new) Text("New", color = AccentText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                else if (share > 0.005f) Text("${(share * 100).toInt().coerceIn(1, 100)}% watched", color = Quiet, fontSize = 13.sp)
+            }
+        }
+    }
+
+@Composable private fun LineSeries(s: Series, show: (Series) -> Unit) {
+    val film = rememberFilm(s.title, s.year, true)
+    ShelfLine(s.next.path, rememberPoster(s.title, s.year, true), s.title, listOfNotNull(s.count, qualityText(s.episodes.maxOf { it.height }), sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "),
+        film?.rating?.takeIf { it.isNotEmpty() }, seriesShare(s), s.episodes.any { it.isNew }, Modifier, { SeriesHold.s = s }) { show(s) }
+}
+@Composable private fun LineVideo(v: VideoItem) {
+    val (spot, open) = rememberOpener(v.path)
+    val hold = LocalHold.current
+    val film = rememberFilm(v.name.title, v.name.year, false, known = true)
+    ShelfLine(v.path, rememberPoster(v.name.title, v.name.year, false, known = true), v.name.title, listOfNotNull(v.name.year?.toString(), longTime(v.duration), qualityText(v.height), if (v.size > 0) sizeText(v.size) else null).joinToString("  ·  "),
+        film?.rating?.takeIf { it.isNotEmpty() }, watchedShare(v.path), v.isNew, spot, { hold(v) }, open)
 }
 
 /** Three posters side by side on a phone, more on a wide screen. */
@@ -541,12 +624,13 @@ private fun <T : Any> LazyListScope.posters(id: String, all: List<T>, key: (T) -
 /** All series, or all films. */
 @Composable
 private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series) -> Unit) {
-    val columns = posterColumns()
-    val wide = wideColumns()
+    val columns = shelfColumns(kind)
     Page {
         item { BackTitle(kind.label, back) }
-        if (kind == Shelf.SERIES) posters("s", d.series, { it.id }, if (Prefs.seriesWide) wide else columns, 9) { s, m -> PosterSeries(s, m, show) }
-        else posters("m", d.movies, { it.path }, if (Prefs.moviesWide) wide else columns, 9) { v, m -> PosterVideo(v, m) }
+        if (kind == Shelf.SERIES && Prefs.seriesList) items(d.series, key = { "ls" + it.id }) { LineSeries(it, show) }
+        else if (kind == Shelf.MOVIES && Prefs.moviesList) items(d.movies, key = { "lm" + it.path }) { LineVideo(it) }
+        else if (kind == Shelf.SERIES) posters("s", d.series, { it.id }, columns, 9) { s, m -> PosterSeries(s, m, show) }
+        else posters("m", d.movies, { it.path }, columns, 9) { v, m -> PosterVideo(v, m) }
     }
 }
 
@@ -759,7 +843,16 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
     Page {
         item {
             Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().then(if (broad > 1) Modifier.height(340.dp) else Modifier.aspectRatio(16f / 11)).then(spot).clip(RoundedCornerShape(34.dp))) {
-                Thumb(next.path, Modifier.fillMaxSize())
+                // The show's real poster when one is known: sharp in front, the same picture blurred behind it; else the next episode's picture
+                val art = rememberPoster(s.title, remember(s) { s.year }, true)
+                if (art == null) Thumb(next.path, Modifier.fillMaxSize())
+                else Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                    androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize().graphicsLayer {
+                        if (android.os.Build.VERSION.SDK_INT >= 31) renderEffect = android.graphics.RenderEffect.createBlurEffect(60f, 60f, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
+                        alpha = 0.7f
+                    }, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    androidx.compose.foundation.Image(art, s.title, Modifier.padding(vertical = 18.dp).fillMaxHeight().aspectRatio(2f / 3).pop().clip(RoundedCornerShape(18.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                }
                 Box(Modifier.padding(12.dp).size(44.dp).press(CircleShape, "Back", 0.9f, onClick = back).background(Color(0x99000000)), contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.ic_arrow_back), "Back", Modifier.size(22.dp), tint = Color.White) }
             }
         }

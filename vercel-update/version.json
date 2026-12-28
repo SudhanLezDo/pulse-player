@@ -1,7 +1,7 @@
 {
-  "versionCode": 45,
-  "versionName": "0.8.6",
+  "versionCode": 46,
+  "versionName": "0.8.7",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "a0ec055308e9d266d7420f0096e3385612653c9473b784602b68a98b7fbe877b",
-  "notes": "A series downloaded twice in different qualities shows as two series instead of doubled episodes. The watched % updates as soon as you come back from a film."
+  "sha256": "17cc824456fb3d7fb478f1324fab063abe4a4257a107eb8dd277397bfc3e0920",
+  "notes": "Series and Movies can be shown as a list, with a choice of columns and rows. Series pages show the real poster. Each copy of a show gets the same IMDb rating. More buttons can go at the top of the player, and holding the title shows it in full. New subtitle font, controls hide faster, and the title row lines up."
 }
