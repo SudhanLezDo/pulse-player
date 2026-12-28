@@ -215,7 +215,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                     var more by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) { withFrameNanos { }; more = true; kotlinx.coroutines.delay(400); rests = true }
                     val known = spot.film?.let { FilmInfo.peek(it.first, it.second, it.third) } != null
-                    val film = if ((rests || known) && spot.film != null) rememberFilm(spot.film.first, spot.film.second, spot.film.third) else null
+                    val film = if ((rests || known) && spot.film != null) rememberFilm(spot.film.first, spot.film.second, spot.film.third, known = true) else null
                     Column(Modifier.fillMaxWidth()) {
                         Text(film?.name?.ifEmpty { null } ?: spot.title, color = Paper, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp)
                         Text(spot.detail, Modifier.padding(top = 3.dp), color = Quiet, fontSize = 15.sp, maxLines = 1)
@@ -631,7 +631,7 @@ private fun TvMenu(v: VideoItem, isFilm: Boolean, close: () -> Unit) = Sheet(nul
     fun change(to: Ask) { if (VideoFiles.allowed(ctx)) { wrong = null; step = to } else wrong = "Allow file access for Pulse Player in the TV's settings first." }
     Text(v.title, color = Paper, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(facts(v, true), Modifier.padding(top = 3.dp, bottom = 12.dp), color = Quiet, fontSize = 13.sp, maxLines = 2)
-    (if (isFilm) rememberFilm(v.name.title, v.name.year, false) else null)?.let { FilmFacts(it, Modifier.padding(bottom = 10.dp)) }
+    (if (isFilm) rememberFilm(v.name.title, v.name.year, false, known = true) else null)?.let { FilmFacts(it, Modifier.padding(bottom = 10.dp)) }
     wrong?.let { Text(it, Modifier.padding(bottom = 10.dp), color = AccentText, fontSize = 14.sp) }
     when (step) {
         Ask.MENU -> {

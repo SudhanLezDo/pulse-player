@@ -14,7 +14,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /** What the internet knows about a film or show. [episodes]: "season:episode" to its name. */
-class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>, val name: String = "")
+class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>, val name: String = "", val poster: String = "")
 
 /**
  * IMDb rating, year and story from Cinemeta, the free service that also names films for the subtitle search.
@@ -36,8 +36,19 @@ object FilmInfo {
     /** Reads (and if needed fetches) the given titles one after the other, before anybody looks at them. */
     suspend fun warm(ctx: Context, titles: List<Triple<String, Int?, Boolean>>) {
         if (!Prefs.filmInfo) return
-        titles.distinct().forEach { (t, y, s) -> if (peek(t, y, s) == null) get(ctx, t, y, s) }
+        titles.distinct().forEach { (t, y, s) -> if (allowed(t, y, s, known = true) && peek(t, y, s) == null) get(ctx, t, y, s) }
     }
+
+    /**
+     * What may be looked up online (only its title and year are sent): a series, a name with a year, or, from the Movies shelf
+     * ([known]), a long video whose name does not look like a camera or phone recording. Personal videos never leave the phone.
+     */
+    fun allowed(title: String, year: Int?, series: Boolean, known: Boolean): Boolean {
+        if (title.isBlank()) return false
+        if (series || year != null) return true
+        return known && !personal.containsMatchIn(title.trim())
+    }
+    private val personal = Regex("^(vid|img|pxl|mov|dsc|dji|gopr|rec|screen[ _-]?record(ing)?|whatsapp[ _-]?video|video|record(ing)?|capture|camera)[-_ ]*\\d|^[\\d _.-]+$|\\d{8}[-_ ]?\\d{4,6}", RegexOption.IGNORE_CASE)
 
     suspend fun get(ctx: Context, title: String, year: Int?, series: Boolean): Film? = withContext(Dispatchers.IO) {
         get0(ctx, title, year, series)?.also { memory[key(title, year, series)] = it }
@@ -45,8 +56,14 @@ object FilmInfo {
     private suspend fun get0(ctx: Context, title: String, year: Int?, series: Boolean): Film? = withContext(Dispatchers.IO) {
         val f = file(ctx, key(title, year, series))
         val age = System.currentTimeMillis() - f.lastModified()
-        // An empty file means "not known"; that is asked again after a few days
-        if (f.exists() && age < (if (f.length() == 0L) 3 else 30) * DAY) return@withContext read(f)
+        // An empty file means "not known": asked again the next day. Found without a rating yet (new series): again after two days.
+        // (A series without a rating stayed like that for weeks; the user missed it.)
+        if (f.exists()) {
+            val old = if (f.length() == 0L) null else read(f)
+            // Answers saved before posters were kept are asked again once, so the poster comes too
+            val keep = when { f.length() == 0L -> 1; old != null && old.rating.isEmpty() -> 2; !f.readText().contains("\"poster\"") -> 0; else -> 30 }
+            if (age < keep * DAY) return@withContext old
+        }
         try {
             val m = OnlineSubs.lookup(title, series, year)
             if (m == null) { f.writeText(""); return@withContext null }
@@ -68,20 +85,22 @@ object FilmInfo {
         }
         val g = m.optJSONArray("genres") ?: m.optJSONArray("genre") ?: JSONArray()
         return JSONObject().put("name", m.text("name")).put("year", m.text("releaseInfo").ifEmpty { m.text("year") }.trimEnd('–', '-')).put("rating", m.text("imdbRating"))
-            .put("genres", (0 until minOf(g.length(), 3)).joinToString(", ") { g.getString(it) }).put("about", m.text("description")).put("episodes", names)
+            .put("genres", (0 until minOf(g.length(), 3)).joinToString(", ") { g.getString(it) }).put("about", m.text("description")).put("episodes", names).put("poster", m.text("poster"))
     }
 
     private fun read(f: File): Film? = runCatching {
         val j = JSONObject(f.readText())
         val e = j.getJSONObject("episodes")
-        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) }, j.optString("name"))
+        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) }, j.optString("name"), j.optString("poster"))
     }.getOrNull()
 }
 
 @Composable
-fun rememberFilm(title: String, year: Int?, series: Boolean): Film? {
+fun rememberFilm(title: String, year: Int?, series: Boolean, known: Boolean = false): Film? {
     val ctx = LocalContext.current
-    val on = Prefs.filmInfo
+    // Only films and series are looked up: a film needs its year in the name, a series its episodes. Personal videos
+    // ("VID_20261223", a phone recording) are never sent anywhere (the user asked that nothing else leaves the phone)
+    val on = Prefs.filmInfo && FilmInfo.allowed(title, year, series, known)
     // What is known already is there in the first picture; the rest follows
     val film by produceState(if (on) FilmInfo.peek(title, year, series) else null, title, year, on) { value = if (on) FilmInfo.get(ctx, title, year, series) else null }
     return film

@@ -105,6 +105,11 @@ object Prefs {
     var accent by Pref("accent", 0)              // see accents in Look.kt
     var boostLimit by Pref("boostLimit", 500)    // the booster stops here: 100 (none) .. 500 %
     var dynamic by Pref("dynamic", false)        // Dynamic colour: the wallpaper's colours instead of the accent (Android 12+)
+    var seriesWide by Pref("seriesWide", false)   // series as wide pictures instead of posters
+    var moviesWide by Pref("moviesWide", false)   // films as wide pictures instead of posters
+    var realPosters by Pref("realPosters", true)  // the real film and series posters from the internet (with the ratings)
+    var seriesBadges by Pref("seriesBadges", "rating,quality,size") // what the series posters show
+    var moviesBadges by Pref("moviesBadges", "rating,quality,size") // what the film posters show
     var statsOn by Pref("statsOn", true)        // Watch statistics: off, nothing is recorded and Statistics is hidden everywhere
     var vivid by Pref("vivid", 50)              // accent vibrancy, 0 calm .. 50 as designed .. 100 vivid
     var ownHue by Pref("ownHue", 30)            // hue in degrees of "Your own colour" (accent = OWN_ACCENT)

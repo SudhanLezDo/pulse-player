@@ -157,10 +157,16 @@ lateinit var appContext: android.content.Context
 /** The wallpaper's accent in the tones the app uses (the system already makes them as Material tones). */
 fun wallpaperAccent(): Accent {
     if (!wallpaperPossible) return accents[0]
-    val r = appContext.resources
-    fun c(id: Int) = Color(r.getColor(id, null))
-    return Accent("Wallpaper colours", c(android.R.color.system_accent1_200), c(android.R.color.system_accent1_900), c(android.R.color.system_accent1_600),
-        c(android.R.color.system_accent1_700), c(android.R.color.system_accent1_100), c(android.R.color.system_accent1_500))
+    // The most vivid of the wallpaper's main colours (the user wanted the vivid one, not Android's calm Material You tone),
+    // made into the same tones as the ready-made accents. Without wallpaper colours: the system accent.
+    val fallback = Color(appContext.resources.getColor(android.R.color.system_accent1_500, null))
+    val picked = runCatching {
+        val w = android.app.WallpaperManager.getInstance(appContext).getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+        listOfNotNull(w?.primaryColor, w?.secondaryColor, w?.tertiaryColor).map { Color(it.toArgb()) }
+            .maxByOrNull { c -> c.convert(androidx.compose.ui.graphics.colorspace.ColorSpaces.Oklab).let { kotlin.math.hypot(it.green, it.blue) } }
+    }.getOrNull()
+    val seed = picked?.takeIf { c -> c.convert(androidx.compose.ui.graphics.colorspace.ColorSpaces.Oklab).let { kotlin.math.hypot(it.green, it.blue) } > 0.03f } ?: fallback
+    return Tones.seeded("Wallpaper colours", seed, vivid = true)
 }
 /** What a slider shows while it is dragged, before it is saved (the whole app follows it live). */
 object AccentLive { var vivid by mutableStateOf<Int?>(null); var hue by mutableStateOf<Int?>(null) }
@@ -220,9 +226,10 @@ object Tones {
     val rainbow by lazy { List(13) { hueColour(it * 30) } }
     fun hueColour(degrees: Int) = tone((degrees * Math.PI / 180).toFloat(), 0.16f, 72)
     /** A ready-made accent from one colour: its hue in the same tones as "Your own colour", a little more or less colourful as the colour is. */
-    fun seeded(name: String, seed: Color): Accent {
+    /** [vivid]: keep as much of the seed's colour as the screen can show (wallpaper colours), instead of the calmer ready-made range. */
+    fun seeded(name: String, seed: Color, vivid: Boolean = false): Accent {
         val o = seed.convert(androidx.compose.ui.graphics.colorspace.ColorSpaces.Oklab); val h = kotlin.math.atan2(o.blue, o.green)
-        val c = kotlin.math.hypot(o.green, o.blue).coerceIn(0.12f, 0.17f)
+        val c = kotlin.math.hypot(o.green, o.blue).coerceIn(0.12f, if (vivid) 0.24f else 0.17f)
         return Accent(name, tone(h, c, 78), tone(h, c * 0.4f, 12), tone(h, c, 40), tone(h, c * 0.5f, 24), tone(h, c * 0.3f, 90), seed) // the swatch shows the colour itself
     }
     /** "Your own colour" at [degrees] round the colour wheel, in the same tones as the ready-made ones. */

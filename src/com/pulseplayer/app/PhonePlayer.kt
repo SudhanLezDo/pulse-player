@@ -261,24 +261,26 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
     val way = p.turn?.way ?: 1
     val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val light = Motion.fade<Float>(); val out = Motion.quickFade<Float>()
     Row(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
+        // Every top button has the same round background as the bottom ones (they looked bare before)
+        Round { Tap(R.drawable.ic_arrow_back, "Back", size = 19.dp) { p.finish() } }
         // The title, then the buttons placed next to it (Zone.TITLE); the rest of the row pushes the top buttons to the right
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(p.title to p.number, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), {
             (slideInHorizontally(place) { way * it / 4 } + fadeIn(light)) togetherWith (slideOutHorizontally(place) { -way * it / 4 } + fadeOut(out))
         }, label = "title") { (title, number) ->
             val name = remember(title) { VideoName.parse(title) }
-            Column {
-                Text(name.title, color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // Only the title (and the episode): the "2 of 4" count is gone (the user found it confusing)
-                val detail = episodeText(name).orEmpty()
-                if (detail.isNotEmpty()) Text(detail, color = Color(0xCCFFFFFF), fontSize = 12.sp)
+            // One line: the title, then the season and episode (the "2 of 4" count is gone; the user wanted it all in one line)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name.title, Modifier.weight(1f, fill = false), color = Color.White, fontSize = 17.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                episodeText(name)?.let { Text("  ·  $it", color = Color(0xCCFFFFFF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
             }
         }
-        remember(Prefs.buttons) { Layout.of(Zone.TITLE) }.forEach { ControlButton(p, it, round = false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { remember(Prefs.buttons) { Layout.of(Zone.TITLE) }.forEach { ControlButton(p, it, round = true) } }
         }
-        remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
-        Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = true) }
+            Round { Tap(R.drawable.ic_more_vert, "More", size = 19.dp) { p.openPanel(Panel.MORE) } }
+        }
     }
     if (!p.buffering || p.turn != null) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
         if (p.list.size > 1) Tap(R.drawable.ic_skip_previous, "Previous video", Modifier.pop(1).alpha(if (p.hasPrevious) 1f else 0.35f), 30.dp) { p.skip(-1) }
@@ -341,7 +343,11 @@ private fun act(p: PlayerActivity, c: Control) = when (c) {
 @Composable
 private fun ControlButton(p: PlayerActivity, c: Control, round: Boolean) {
     if (!usable(p, c)) return
-    if (c == Control.CLOCK) { Text(clockNow(), Modifier.padding(horizontal = 8.dp).semantics { contentDescription = "Time" }, color = Color.White, fontSize = if (round) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold); return }
+    if (c == Control.CLOCK) {
+        val t = @Composable { Text(clockNow(), Modifier.padding(horizontal = 14.dp, vertical = 11.dp).semantics { contentDescription = "Time" }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+        if (round) Box(Modifier.pane(CircleShape)) { t() } else t()
+        return
+    }
     if (round) Round { Tap(c.icon, c.label, size = 19.dp) { act(p, c) } } else Tap(c.icon, c.label) { act(p, c) }
 }
 
@@ -502,7 +508,7 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 }
             }
             Panel.BALANCE -> item { p.balance?.let { BalanceSheet(it) } }
-            Panel.STATS -> item { VideoStats(p.uri) }
+            Panel.STATS -> item { VideoStats(p.uri, p.title, p.list) }
             Panel.INFO -> item {
                 Column {
                     // IMDb rating, year, genres and story on top, when ratings are switched on (the user's wish)
@@ -673,8 +679,11 @@ private fun Modifier.playerGestures(p: PlayerActivity): Modifier = this
 
 /** How often and how long this video was watched: the total, then each sitting (newest first). */
 @Composable
-private fun VideoStats(path: String) {
+private fun VideoStats(path: String, title: String, folder: List<String>) {
     val v = remember(path) { Stats.of(path) }
+    // An episode: the whole series too, summed over its episodes in this folder
+    val episode = remember(title) { VideoName.parse(title).episode != null }
+    val all = remember(path, folder) { if (episode && folder.size > 1) Stats.series(folder) else null }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val day = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }
     val time = remember { android.text.format.DateFormat.getTimeFormat(ctx) }
@@ -686,6 +695,12 @@ private fun VideoStats(path: String) {
         Line("Watched", when (v.sessions.size) { 0 -> "Not yet"; 1 -> "Once"; else -> "${v.sessions.size} times" })
         Line("Time watched", if (v.total > 0) watchTime(v.total) else "None")
         Line("Finished", when (v.finished) { 0 -> "Not yet"; 1 -> "Once"; else -> "${v.finished} times" })
+        if (all != null) {
+            Text("Whole series", Modifier.padding(top = 14.dp, bottom = 4.dp), color = Glow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Line("Time watched", if (all.total > 0) watchTime(all.total) else "None")
+            Line("Episodes watched", "${all.watches} " + if (all.watches == 1) "time" else "times")
+            Line("Finished", "${all.finished} of ${all.episodes} episodes")
+        }
         if (v.sessions.isNotEmpty()) {
             Text("Each time", Modifier.padding(top = 14.dp, bottom = 4.dp), color = Glow, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             v.sessions.take(12).forEach { (at, ms) -> val d = java.util.Date(at); Line(day.format(d) + ", " + time.format(d), watchTime(ms)) }

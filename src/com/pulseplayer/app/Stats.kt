@@ -43,6 +43,13 @@ object Stats {
     }
     /** [sessions]: start time and length of each watch, newest first, the one going on now included. */
     data class Video(val total: Long, val sessions: List<Pair<Long, Long>>, val finished: Int)
+    /** A whole series: its time (also from before per-video statistics existed), how often its episodes were watched, how many are finished. */
+    data class Series(val total: Long, val watches: Int, val finished: Int, val episodes: Int)
+    @Synchronized fun series(paths: List<String>): Series {
+        val name = paths.firstOrNull()?.let { nameOf(it) } ?: return Series(0, 0, 0, 0)
+        val total = sp.getLong("name:$name", 0L) + (pending["name:$name"] ?: 0L)
+        return Series(total, paths.sumOf { of(it).sessions.size }, paths.count { Seen.finished(it) }, paths.size)
+    }
     @Synchronized fun of(path: String): Video {
         val saved = sp.getString("sessions:$path", "").orEmpty().split(";").mapNotNull { s -> s.split("|").takeIf { it.size == 2 }?.let { (a, b) -> a.toLongOrNull()?.let { x -> b.toLongOrNull()?.let { y -> x to y } } } }
         val now = if (sessionPath == path && sessionMs >= 30_000) listOf(sessionStart to sessionMs) else emptyList()

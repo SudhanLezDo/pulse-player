@@ -1,5 +1,10 @@
 package com.pulseplayer.app
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberUpdatedState
@@ -61,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
@@ -298,6 +304,7 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
     // An empty search shows nothing yet: only what matches the words is listed
     val waiting = searching && words.isBlank()
     val columns = posterColumns()
+    val wide = wideColumns()
     val broad = breadth()
     Page {
         item {
@@ -330,14 +337,14 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
             Box(Modifier.animateItem(fadeInSpec = null, placementSpec = Motion.normal(), fadeOutSpec = null).arrive().graphicsLayer { alpha = 1f - gone; translationX = -gone * size.width * 0.35f; val s = 1f - gone * 0.06f; scaleX = s; scaleY = s }) { Continue(d.recent.take(8), d.byPath) }
         }
         if (quiet && d.series.isNotEmpty()) {
-            item(key = "seriesHead") { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }) { all(Shelf.SERIES) } }
-            if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> PosterSeries(s, Modifier.width(132.dp).arrive(i + 1), show) } } }
-            else posters("s", d.series, { it.title }, columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
+            item(key = "seriesHead") { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }, Prefs.seriesWide, { Prefs.seriesWide = it }) { all(Shelf.SERIES) } }
+            if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> PosterSeries(s, Modifier.width(if (Prefs.seriesWide) 220.dp else 132.dp).arrive(i + 1), show) } } }
+            else posters("s", d.series, { it.title }, if (Prefs.seriesWide) wide else columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
         }
         if (quiet && d.movies.isNotEmpty()) {
-            item(key = "moviesHead") { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }) { all(Shelf.MOVIES) } }
-            if (Prefs.movieRows == 0) item { Swipe { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.width(132.dp).arrive(i + 2)) } } }
-            else posters("m", d.movies, { it.path }, columns, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
+            item(key = "moviesHead") { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }, Prefs.moviesWide, { Prefs.moviesWide = it }) { all(Shelf.MOVIES) } }
+            if (Prefs.movieRows == 0) item { Swipe { itemsIndexed(d.movies, key = { _, v -> v.path }) { i, v -> PosterVideo(v, Modifier.width(if (Prefs.moviesWide) 220.dp else 132.dp).arrive(i + 2)) } } }
+            else posters("m", d.movies, { it.path }, if (Prefs.moviesWide) wide else columns, Prefs.movieRows) { v, m -> PosterVideo(v, m) }
         }
         if (!waiting) item {
             Row(Modifier.fillMaxWidth().padding(8.dp, 18.dp, 8.dp, 4.dp).heightIn(min = 46.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -493,11 +500,21 @@ private fun HeaderName(name: String, count: Int, turn: Float, say: String, onCli
 
 /** A tap on the name opens the page with all of them; the small icon chooses how many are shown here. */
 @Composable
-private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Unit, all: () -> Unit) {
+private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Unit, wide: Boolean, setWide: (Boolean) -> Unit, all: () -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     if (choosing) Sheet(kind.label, { choosing = false }) { leave ->
         androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Swipe sideways", 1 to "1 row", 2 to "2 rows", 3 to "3 rows", 9 to "All").forEach { (n, label) -> Chip(label, rows == n) { setRows(n) } }
+        }
+        // The shape of the pictures: tall posters, or wide like Continue watching
+        androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+            Chip("Posters", !wide) { setWide(false) }; Chip("Wide", wide) { setWide(true) }
+        }
+        // What the pictures show: each can be turned off
+        val pref = if (kind == Shelf.SERIES) Prefs.seriesBadges else Prefs.moviesBadges
+        fun flip(b: String) { val now = pref.split(",").filter { it.isNotEmpty() }.toMutableSet(); if (!now.add(b)) now.remove(b); val v = listOf("rating", "quality", "size").filter { it in now }.joinToString(","); if (kind == Shelf.SERIES) Prefs.seriesBadges = v else Prefs.moviesBadges = v }
+        androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+            listOf("rating" to "Rating", "quality" to "Quality", "size" to "Size").forEach { (k, label) -> Chip(label, k in pref.split(",")) { flip(k) } }
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
     }
@@ -525,14 +542,50 @@ private fun <T : Any> LazyListScope.posters(id: String, all: List<T>, key: (T) -
 @Composable
 private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series) -> Unit) {
     val columns = posterColumns()
+    val wide = wideColumns()
     Page {
         item { BackTitle(kind.label, back) }
-        if (kind == Shelf.SERIES) posters("s", d.series, { it.title }, columns, 9) { s, m -> PosterSeries(s, m, show) }
-        else posters("m", d.movies, { it.path }, columns, 9) { v, m -> PosterVideo(v, m) }
+        if (kind == Shelf.SERIES) posters("s", d.series, { it.title }, if (Prefs.seriesWide) wide else columns, 9) { s, m -> PosterSeries(s, m, show) }
+        else posters("m", d.movies, { it.path }, if (Prefs.moviesWide) wide else columns, 9) { v, m -> PosterVideo(v, m) }
     }
 }
 
-@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) = Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, s.count, onHold = { SeriesHold.s = s }) { show(s) }
+@Composable private fun PosterSeries(s: Series, modifier: Modifier, show: (Series) -> Unit) {
+    val art = rememberPoster(s.title, s.year, true)
+    val film = rememberFilm(s.title, s.year, true)
+    val shown = Prefs.seriesBadges.split(",")
+    val badges = Badges(film?.rating?.takeIf { it.isNotEmpty() && "rating" in shown }, qualityText(s.episodes.maxOf { it.height })?.takeIf { "quality" in shown },
+        s.episodes.sumOf { it.size }.takeIf { it > 0 && "size" in shown }?.let { sizeText(it) })
+    Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, s.count, onHold = { SeriesHold.s = s }, share = seriesShare(s), wide = Prefs.seriesWide, art = art, badges = badges) { show(s) }
+}
+
+/** What a poster shows on top of its picture; null = not shown. */
+class Badges(val rating: String?, val quality: String?, val size: String?)
+/** A small dark label on a poster; [star]: the rating, with a gold star. */
+@Composable private fun Badge(text: String, modifier: Modifier, star: Boolean = false, behind: androidx.compose.ui.graphics.layer.GraphicsLayer? = null) {
+    // Frosted: the picture under the label, blurred, with a dark tint (Android 12+); older phones get a plain dark label
+    var at by remember { mutableStateOf(Offset.Zero) }
+    val frost = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    Row(modifier.onGloballyPositioned { at = it.positionInParent() }.clip(RoundedCornerShape(8.dp)).drawBehind {
+        if (behind != null && android.os.Build.VERSION.SDK_INT >= 31) {
+            val r = 10.dp.toPx()
+            frost.renderEffect = android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
+            frost.record(size = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))) { translate(-at.x, -at.y) { drawLayer(behind) } }
+            drawLayer(frost)
+            drawRect(Color(0x73000000))
+        } else drawRect(Color(0xD9000000))
+    }.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (star) Icon(painterResource(R.drawable.ic_star), null, Modifier.padding(end = 2.dp).size(12.dp), tint = StarGold)
+    Text(text, color = Color.White, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+/** How much of a video is watched: 1 when finished, else its place. */
+fun watchedShare(path: String): Float = if (Seen.finished(path)) 1f else Resume.get(path)?.let { if (it.dur > 0) it.pos.toFloat() / it.dur else 0f } ?: 0f
+/** A series: its episodes together (5 of 10 watched, or 10 half watched, is half). */
+fun seriesShare(s: Series): Float = if (s.episodes.isEmpty()) 0f else s.episodes.sumOf { watchedShare(it.path).toDouble() }.toFloat() / s.episodes.size
+/** Wide pictures need fewer side by side. */
+@Composable private fun wideColumns() = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp / 190).coerceIn(2, 6)
 
 /** The series whose menu is open (held on the phone, or OK held / Menu on the TV). */
 internal object SeriesHold { var s by mutableStateOf<Series?>(null) }
@@ -564,6 +617,11 @@ internal fun SeriesMenu(s: Series, close: () -> Unit) = Sheet(null, close, low =
     val about = rememberFilm(s.title, s.year, true)
     AnimatedVisibility(about != null && step == SeriesStep.MENU, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.normal()) + fadeOut(Motion.quickFade())) {
         about?.let { FilmFacts(it, Modifier.padding(bottom = 12.dp)) }
+    }
+    // The whole series at a glance (Watch statistics on)
+    if (Prefs.statsOn) {
+        val st = remember(s) { Stats.series(s.episodes.map { it.path }) }
+        if (st.total > 0) Text(listOf("Watched " + watchTime(st.total), "${st.finished} of ${st.episodes} episodes finished").joinToString("  ·  "), Modifier.padding(bottom = 12.dp), color = Quiet, fontSize = 13.sp)
     }
     val fresh = fadeIn(Motion.fade()); val old = fadeOut(Motion.quickFade())
     AnimatedContent(step, transitionSpec = { fresh togetherWith old }, contentAlignment = Alignment.BottomCenter, label = "series step") { now ->
@@ -604,10 +662,25 @@ internal fun SeriesMenu(s: Series, close: () -> Unit) = Sheet(null, close, low =
 @Composable private fun Swipe(content: LazyListScope.() -> Unit) = LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), content = content)
 
 @Composable
-private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onHold: (() -> Unit)? = null, onClick: () -> Unit) = Column(modifier.press(RoundedCornerShape(22.dp), trim = false, onHold = onHold, onClick = onClick)) {
-    Box(Modifier.fillMaxWidth().aspectRatio(0.72f).then(spot).clip(RoundedCornerShape(22.dp))) {
-        Thumb(picture, Modifier.fillMaxSize())
-        if (tag != null) Tag(tag, Modifier.padding(9.dp), strong = true)
+private fun Poster(modifier: Modifier, picture: String, title: String, tag: String?, detail: String, spot: Modifier = Modifier, onHold: (() -> Unit)? = null, share: Float = 0f, wide: Boolean = false, art: ImageBitmap? = null, badges: Badges? = null, onClick: () -> Unit) = Column(modifier.press(RoundedCornerShape(22.dp), trim = false, onHold = onHold, onClick = onClick)) {
+    Box(Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 0.72f).then(spot).clip(RoundedCornerShape(22.dp))) {
+        // The real poster when there is one (tall cards only), else the picture from the video. It is also kept in a layer,
+        // so the badges can show it blurred behind them (frosted labels)
+        val pic = androidx.compose.ui.graphics.rememberGraphicsLayer()
+        Box(Modifier.fillMaxSize().drawWithContent { pic.record { this@drawWithContent.drawContent() }; drawLayer(pic) }) {
+            if (art != null && !wide) androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            else Thumb(picture, Modifier.fillMaxSize())
+        }
+        // Badges as the user showed from another app: quality at the top, the star rating and the size at the bottom
+        val lift = if (share > 0.005f) 18.dp else 8.dp
+        badges?.quality?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(8.dp), behind = pic) }
+        if (tag != null) Tag(tag, Modifier.align(if (badges?.quality != null) Alignment.TopEnd else Alignment.TopStart).padding(9.dp), strong = true)
+        badges?.rating?.let { r -> Badge(r, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = lift), star = true, behind = pic) }
+        badges?.size?.let { Badge(it, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = lift), behind = pic) }
+        // How much is watched, as on Continue watching: a film by its place, a series by its episodes (5 of 10 watched = half)
+        if (share > 0.005f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp).height(4.dp).clip(CircleShape).background(Color(0x80000000))) {
+            Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).fillMaxHeight().background(Glow))
+        }
     }
     Text(title, Modifier.padding(2.dp, 9.dp, 2.dp, 0.dp), color = Paper, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(detail, Modifier.padding(2.dp, 2.dp, 2.dp, 4.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
@@ -617,7 +690,11 @@ private fun Poster(modifier: Modifier, picture: String, title: String, tag: Stri
 private fun PosterVideo(v: VideoItem, modifier: Modifier) {
     val (spot, open) = rememberOpener(v.path)
     val hold = LocalHold.current
-    Poster(modifier, v.path, v.name.title, if (v.isNew) "New" else null, listOfNotNull(v.name.year?.toString(), longTime(v.duration)).joinToString(" · "), spot, { hold(v) }, open)
+    val art = rememberPoster(v.name.title, v.name.year, false, known = true)
+    val film = rememberFilm(v.name.title, v.name.year, false, known = true)
+    val shown = Prefs.moviesBadges.split(",")
+    val badges = Badges(film?.rating?.takeIf { it.isNotEmpty() && "rating" in shown }, qualityText(v.height)?.takeIf { "quality" in shown }, v.size.takeIf { it > 0 && "size" in shown }?.let { sizeText(it) })
+    Poster(modifier, v.path, v.name.title, if (v.isNew) "New" else null, listOfNotNull(v.name.year?.toString(), longTime(v.duration)).joinToString(" · "), spot, { hold(v) }, watchedShare(v.path), Prefs.moviesWide, art, badges, open)
 }
 
 @Composable
@@ -756,7 +833,7 @@ private fun VideoMenu(v: VideoItem, film: Boolean, close: () -> Unit) = Sheet(nu
     var busy by remember { mutableStateOf(false) }
     val place = remember { Resume.get(v.path) }
     val local = v.path.startsWith("/")
-    val about = if (film) rememberFilm(v.name.title, v.name.year, false) else null
+    val about = if (film) rememberFilm(v.name.title, v.name.year, false, known = true) else null
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun change(to: Step) {
         if (VideoFiles.allowed(ctx)) { wrong = null; step = to }
@@ -1320,6 +1397,7 @@ private fun PhoneSettings(d: HomeData?, openStyle: () -> Unit, openFolders: () -
         item {
             Group("Library") {
                 SwitchLine("Ratings and stories from IMDb", Prefs.filmInfo) { Prefs.filmInfo = it }
+                if (Prefs.filmInfo) SwitchLine("Posters from the internet", Prefs.realPosters) { Prefs.realPosters = it }
                 SwitchLine("Watch statistics", Prefs.statsOn) { Prefs.statsOn = it }
                 LinkLine("Hidden folders", if (Prefs.hiddenFolders.isEmpty()) "None" else "${Prefs.hiddenFolders.size}") { openFolders() }
                 LinkLine("Export settings", backupNote) { runCatching { saveTo.launch("Pulse Player settings.json") } }

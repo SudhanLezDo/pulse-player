@@ -1,7 +1,7 @@
 {
-  "versionCode": 41,
-  "versionName": "0.8.2",
+  "versionCode": 42,
+  "versionName": "0.8.3",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "ca0265b70eaa6aaddc9b5f388c270f511d93b81a47be4b99ad5f196767c6212a",
-  "notes": "Statistics for each video in the player, and a Watch statistics switch. Player buttons can sit next to the title. Changing the app icon no longer closes the app, and Recents shows the new icon. Rating stars are gold. The glass bar is gone."
+  "sha256": "7dfa325595b367c116aa8a43406b7c72888c4a6628f791b522fea3ea5d1d99ea",
+  "notes": "Real posters with frosted rating, quality and size badges, and a Wide view. Watched bars on series and films. Series statistics. Vivid Dynamic colour. One-line title and round top buttons in the player."
 }
