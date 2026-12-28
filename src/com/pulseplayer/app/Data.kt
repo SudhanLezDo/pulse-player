@@ -108,8 +108,8 @@ object Prefs {
     var seriesWide by Pref("seriesWide", false)   // series as wide pictures instead of posters
     var moviesWide by Pref("moviesWide", false)   // films as wide pictures instead of posters
     var realPosters by Pref("realPosters", true)  // the real film and series posters from the internet (with the ratings)
-    var seriesBadges by Pref("seriesBadges", "rating,quality,size") // what the series posters show
-    var moviesBadges by Pref("moviesBadges", "rating,quality,size") // what the film posters show
+    var seriesBadges by Pref("seriesBadges", "rating,quality,size,watched") // what the series posters show
+    var moviesBadges by Pref("moviesBadges", "rating,quality,size,watched") // what the film posters show
     var statsOn by Pref("statsOn", true)        // Watch statistics: off, nothing is recorded and Statistics is hidden everywhere
     var vivid by Pref("vivid", 50)              // accent vibrancy, 0 calm .. 50 as designed .. 100 vivid
     var ownHue by Pref("ownHue", 30)            // hue in degrees of "Your own colour" (accent = OWN_ACCENT)

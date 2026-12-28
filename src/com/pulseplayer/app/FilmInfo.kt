@@ -14,7 +14,7 @@ import java.io.File
 import java.security.MessageDigest
 
 /** What the internet knows about a film or show. [episodes]: "season:episode" to its name. */
-class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>, val name: String = "", val poster: String = "")
+class Film(val year: String, val rating: String, val genres: String, val about: String, val episodes: Map<String, String>, val name: String = "", val poster: String = "", val episodeRatings: Map<String, String> = emptyMap())
 
 /**
  * IMDb rating, year and story from Cinemeta, the free service that also names films for the subtitle search.
@@ -61,7 +61,7 @@ object FilmInfo {
         if (f.exists()) {
             val old = if (f.length() == 0L) null else read(f)
             // Answers saved before posters were kept are asked again once, so the poster comes too
-            val keep = when { f.length() == 0L -> 1; old != null && old.rating.isEmpty() -> 2; !f.readText().contains("\"poster\"") -> 0; else -> 30 }
+            val keep = when { f.length() == 0L -> 1; old != null && old.rating.isEmpty() -> 2; !f.readText().contains("\"poster\"") || !f.readText().contains("\"ratings\"") -> 0; else -> 30 }
             if (age < keep * DAY) return@withContext old
         }
         try {
@@ -77,21 +77,24 @@ object FilmInfo {
 
     /** Only what is shown; the full answer is many times larger. */
     private fun short(m: JSONObject): JSONObject {
-        val names = JSONObject()
+        val names = JSONObject(); val ratings = JSONObject()
         val v = m.optJSONArray("videos") ?: JSONArray()
         for (i in 0 until v.length()) v.getJSONObject(i).let { e ->
+            val key = "${e.optInt("season")}:${if (e.has("episode")) e.optInt("episode") else e.optInt("number")}"
             val name = e.text("name").ifEmpty { e.text("title") }
-            if (name.isNotEmpty()) names.put("${e.optInt("season")}:${if (e.has("episode")) e.optInt("episode") else e.optInt("number")}", name)
+            if (name.isNotEmpty()) names.put(key, name)
+            e.text("rating").takeIf { it.isNotEmpty() && it != "0" }?.let { ratings.put(key, it) } // each episode's own rating
         }
         val g = m.optJSONArray("genres") ?: m.optJSONArray("genre") ?: JSONArray()
         return JSONObject().put("name", m.text("name")).put("year", m.text("releaseInfo").ifEmpty { m.text("year") }.trimEnd('–', '-')).put("rating", m.text("imdbRating"))
-            .put("genres", (0 until minOf(g.length(), 3)).joinToString(", ") { g.getString(it) }).put("about", m.text("description")).put("episodes", names).put("poster", m.text("poster"))
+            .put("genres", (0 until minOf(g.length(), 3)).joinToString(", ") { g.getString(it) }).put("about", m.text("description")).put("episodes", names).put("poster", m.text("poster")).put("ratings", ratings)
     }
 
     private fun read(f: File): Film? = runCatching {
         val j = JSONObject(f.readText())
         val e = j.getJSONObject("episodes")
-        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) }, j.optString("name"), j.optString("poster"))
+        Film(j.getString("year"), j.getString("rating"), j.getString("genres"), j.getString("about"), e.keys().asSequence().associateWith { e.getString(it) }, j.optString("name"), j.optString("poster"),
+            j.optJSONObject("ratings")?.let { r -> r.keys().asSequence().associateWith { r.getString(it) } } ?: emptyMap())
     }.getOrNull()
 }
 

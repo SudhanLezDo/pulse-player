@@ -512,9 +512,9 @@ private fun ShelfHeader(kind: Shelf, count: Int, rows: Int, setRows: (Int) -> Un
         }
         // What the pictures show: each can be turned off
         val pref = if (kind == Shelf.SERIES) Prefs.seriesBadges else Prefs.moviesBadges
-        fun flip(b: String) { val now = pref.split(",").filter { it.isNotEmpty() }.toMutableSet(); if (!now.add(b)) now.remove(b); val v = listOf("rating", "quality", "size").filter { it in now }.joinToString(","); if (kind == Shelf.SERIES) Prefs.seriesBadges = v else Prefs.moviesBadges = v }
+        fun flip(b: String) { val now = pref.split(",").filter { it.isNotEmpty() }.toMutableSet(); if (!now.add(b)) now.remove(b); val v = listOf("rating", "quality", "size", "watched").filter { it in now }.joinToString(","); if (kind == Shelf.SERIES) Prefs.seriesBadges = v else Prefs.moviesBadges = v }
         androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            listOf("rating" to "Rating", "quality" to "Quality", "size" to "Size").forEach { (k, label) -> Chip(label, k in pref.split(",")) { flip(k) } }
+            listOf("quality" to "Quality", "rating" to "Rating", "size" to "Size", "watched" to "Watched").forEach { (k, label) -> Chip(label, k in pref.split(",")) { flip(k) } }
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.End) { Chip("Done", true) { leave() } }
     }
@@ -555,19 +555,21 @@ private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series)
     val film = rememberFilm(s.title, s.year, true)
     val shown = Prefs.seriesBadges.split(",")
     val badges = Badges(film?.rating?.takeIf { it.isNotEmpty() && "rating" in shown }, qualityText(s.episodes.maxOf { it.height })?.takeIf { "quality" in shown },
-        s.episodes.sumOf { it.size }.takeIf { it > 0 && "size" in shown }?.let { sizeText(it) })
+        s.episodes.sumOf { it.size }.takeIf { it > 0 && "size" in shown }?.let { sizeText(it) }, "watched" in shown)
     Poster(modifier, s.next.path, s.title, if (s.episodes.any { it.isNew }) "New" else null, s.count, onHold = { SeriesHold.s = s }, share = seriesShare(s), wide = Prefs.seriesWide, art = art, badges = badges) { show(s) }
 }
 
 /** What a poster shows on top of its picture; null = not shown. */
-class Badges(val rating: String?, val quality: String?, val size: String?)
+class Badges(val rating: String?, val quality: String?, val size: String?, val watched: Boolean = true)
 /** A small dark label on a poster; [star]: the rating, with a gold star. */
-@Composable private fun Badge(text: String, modifier: Modifier, star: Boolean = false, behind: androidx.compose.ui.graphics.layer.GraphicsLayer? = null) {
+@Composable private fun Badge(text: String, modifier: Modifier, star: Boolean = false, behind: androidx.compose.ui.graphics.layer.GraphicsLayer? = null, strong: Boolean = false) {
     // Frosted: the picture under the label, blurred, with a dark tint (Android 12+); older phones get a plain dark label
     var at by remember { mutableStateOf(Offset.Zero) }
     val frost = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    val fill = Fill; val ink = if (strong) OnFill else Color.White
     Row(modifier.onGloballyPositioned { at = it.positionInParent() }.clip(RoundedCornerShape(8.dp)).drawBehind {
-        if (behind != null && android.os.Build.VERSION.SDK_INT >= 31) {
+        if (strong) drawRect(fill) // "New": the accent colour, the same size as the others
+        else if (behind != null && android.os.Build.VERSION.SDK_INT >= 31) {
             val r = 10.dp.toPx()
             frost.renderEffect = android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP).asComposeRenderEffect()
             frost.record(size = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))) { translate(-at.x, -at.y) { drawLayer(behind) } }
@@ -576,7 +578,7 @@ class Badges(val rating: String?, val quality: String?, val size: String?)
         } else drawRect(Color(0xD9000000))
     }.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
     if (star) Icon(painterResource(R.drawable.ic_star), null, Modifier.padding(end = 2.dp).size(12.dp), tint = StarGold)
-    Text(text, color = Color.White, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    Text(text, color = ink, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -671,16 +673,22 @@ private fun Poster(modifier: Modifier, picture: String, title: String, tag: Stri
             if (art != null && !wide) androidx.compose.foundation.Image(art, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             else Thumb(picture, Modifier.fillMaxSize())
         }
-        // Badges as the user showed from another app: quality at the top, the star rating and the size at the bottom
-        val lift = if (share > 0.005f) 18.dp else 8.dp
-        badges?.quality?.let { Badge(it, Modifier.align(Alignment.TopStart).padding(8.dp), behind = pic) }
-        if (tag != null) Tag(tag, Modifier.align(if (badges?.quality != null) Alignment.TopEnd else Alignment.TopStart).padding(9.dp), strong = true)
-        badges?.rating?.let { r -> Badge(r, Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = lift), star = true, behind = pic) }
-        badges?.size?.let { Badge(it, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = lift), behind = pic) }
-        // How much is watched, as on Continue watching: a film by its place, a series by its episodes (5 of 10 watched = half)
-        if (share > 0.005f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp).height(4.dp).clip(CircleShape).background(Color(0x80000000))) {
-            Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).fillMaxHeight().background(Glow))
-        }
+        // Badges in the user's order: quality top left, rating top right; size bottom left, and bottom right "New" or how much is
+        // watched (a film by its place, a series by its episodes: 5 of 10 watched = 50 %). One of a pair alone moves to the left.
+        val watched = if (share > 0.005f && badges?.watched != false) "${(share * 100).toInt().coerceIn(1, 100)}%" else null
+        if (badges != null) {
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween) {
+                badges.quality?.let { Badge(it, Modifier, behind = pic) }
+                badges.rating?.let { Badge(it, Modifier, star = true, behind = pic) }
+            }
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp), Arrangement.SpaceBetween) {
+                badges.size?.let { Badge(it, Modifier, behind = pic) }
+                when {
+                    watched != null -> Badge(watched, Modifier, behind = pic)
+                    tag != null -> Badge(tag, Modifier, strong = true)
+                }
+            }
+        } else if (tag != null) Tag(tag, Modifier.padding(9.dp), strong = true)
     }
     Text(title, Modifier.padding(2.dp, 9.dp, 2.dp, 0.dp), color = Paper, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(detail, Modifier.padding(2.dp, 2.dp, 2.dp, 4.dp), color = Quiet, fontSize = 12.sp, maxLines = 1)
@@ -693,7 +701,7 @@ private fun PosterVideo(v: VideoItem, modifier: Modifier) {
     val art = rememberPoster(v.name.title, v.name.year, false, known = true)
     val film = rememberFilm(v.name.title, v.name.year, false, known = true)
     val shown = Prefs.moviesBadges.split(",")
-    val badges = Badges(film?.rating?.takeIf { it.isNotEmpty() && "rating" in shown }, qualityText(v.height)?.takeIf { "quality" in shown }, v.size.takeIf { it > 0 && "size" in shown }?.let { sizeText(it) })
+    val badges = Badges(film?.rating?.takeIf { it.isNotEmpty() && "rating" in shown }, qualityText(v.height)?.takeIf { "quality" in shown }, v.size.takeIf { it > 0 && "size" in shown }?.let { sizeText(it) }, "watched" in shown)
     Poster(modifier, v.path, v.name.title, if (v.isNew) "New" else null, listOfNotNull(v.name.year?.toString(), longTime(v.duration)).joinToString(" · "), spot, { hold(v) }, watchedShare(v.path), Prefs.moviesWide, art, badges, open)
 }
 
@@ -774,24 +782,25 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
             }
         }
         fun name(v: VideoItem) = film?.episodes?.get("${v.name.season ?: 1}:${v.name.episode}")
+        fun rating(v: VideoItem) = film?.episodeRatings?.get("${v.name.season ?: 1}:${v.name.episode}")
         val n = if (Prefs.episodeView == 1) Prefs.episodeColumns * broad else broad
         val c = Prefs.episodeColumns
         when (Prefs.episodeView) {
             1 -> items(s.episodes.chunked(n), key = { "g$n" + it.first().path }) { line ->
                 Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(gridSide(c), gridGap(c) / 2), Arrangement.spacedBy(gridGap(c))) {
-                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = false, small = c > 2) }
+                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = false, small = c > 2, rating = rating(v)) }
                     repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             2 -> items(s.episodes.chunked(n), key = { "c$n" + it.first().path }) { line ->
                 Row(Modifier.animateItem(placementSpec = Motion.normal()).padding(20.dp, 10.dp), Arrangement.spacedBy(20.dp)) {
-                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = true, small = false) }
+                    line.forEach { v -> EpisodeTile(v, refresh, v.path == next.path, name(v), Modifier.weight(1f), large = true, small = false, rating = rating(v)) }
                     repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             else -> itemsIndexed(s.episodes.chunked(n), key = { _, l -> "l$n" + l.first().path }) { i, line ->
                 Row(Modifier.animateItem(placementSpec = Motion.normal()).arrive(i + 2)) {
-                    line.forEach { v -> Box(Modifier.weight(1f)) { EpisodeRow(v, refresh, v.path == next.path, name(v)) } }
+                    line.forEach { v -> Box(Modifier.weight(1f)) { EpisodeRow(v, refresh, v.path == next.path, name(v), rating(v)) } }
                     repeat(n - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -899,7 +908,7 @@ private fun VideoMenu(v: VideoItem, film: Boolean, close: () -> Unit) = Sheet(nu
 }
 
 @Composable
-private fun EpisodeTile(v: VideoItem, refresh: Int, current: Boolean, name: String?, modifier: Modifier, large: Boolean, small: Boolean) {
+private fun EpisodeTile(v: VideoItem, refresh: Int, current: Boolean, name: String?, modifier: Modifier, large: Boolean, small: Boolean, rating: String? = null) {
     val (spot, open) = rememberOpener(v.path)
     val done = remember(refresh) { Seen.finished(v.path) }
     val corner = RoundedCornerShape(if (large) 28.dp else if (small) 14.dp else 20.dp)
@@ -912,12 +921,22 @@ private fun EpisodeTile(v: VideoItem, refresh: Int, current: Boolean, name: Stri
             Progress(v.path, refresh, Modifier.align(Alignment.BottomCenter))
         }
         Text(name ?: "Episode ${v.name.episode}", Modifier.padding(4.dp, if (large) 11.dp else 7.dp, 4.dp, 0.dp), color = if (current) AccentText else Paper, fontSize = if (large) 18.sp else if (small) 12.sp else 14.sp, lineHeight = if (large) 22.sp else if (small) 14.sp else 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (!small) Text(listOfNotNull(v.name.season?.let { "Season $it" }, longTime(v.duration)).joinToString("  ·  "), Modifier.padding(4.dp, 2.dp, 4.dp, 4.dp), color = Quiet, fontSize = if (large) 13.sp else 12.sp, maxLines = 1)
+        if (!small) EpisodeFacts(v, rating, Modifier.padding(4.dp, 2.dp, 4.dp, 4.dp), if (large) 13.sp else 12.sp)
     }
 }
 
+/** Under an episode: its own IMDb rating (gold star), the season, the length and the size of its file. */
 @Composable
-private fun EpisodeRow(v: VideoItem, refresh: Int, current: Boolean, name: String?) {
+private fun EpisodeFacts(v: VideoItem, rating: String?, modifier: Modifier, size: androidx.compose.ui.unit.TextUnit) = Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    if (rating != null) {
+        Icon(painterResource(R.drawable.ic_star), null, Modifier.padding(end = 3.dp).size(13.dp), tint = StarGold)
+        Text("$rating  ·  ", color = Paper, fontSize = size, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+    Text(listOfNotNull(v.name.season?.let { "Season $it" }, longTime(v.duration), if (v.size > 0) sizeText(v.size) else null).joinToString("  ·  "), color = Quiet, fontSize = size, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun EpisodeRow(v: VideoItem, refresh: Int, current: Boolean, name: String?, rating: String? = null) {
     val (spot, open) = rememberOpener(v.path)
     val done = remember(refresh) { Seen.finished(v.path) }
     val hold = LocalHold.current
@@ -925,7 +944,7 @@ private fun EpisodeRow(v: VideoItem, refresh: Int, current: Boolean, name: Strin
         Box(Modifier.size(128.dp, 74.dp).then(spot).clip(RoundedCornerShape(17.dp))) { Thumb(v.path, Modifier.fillMaxSize()); Progress(v.path, refresh, Modifier.align(Alignment.BottomCenter)) }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(if (name != null) "${v.name.episode}. $name" else "Episode ${v.name.episode}", color = if (current) AccentText else Paper, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(v.name.season?.let { "Season $it" }, longTime(v.duration)).joinToString("  ·  "), color = Quiet, fontSize = 13.sp)
+            EpisodeFacts(v, rating, Modifier, 13.sp)
         }
         if (done) Icon(painterResource(R.drawable.ic_check), "Watched", Modifier.pop().size(22.dp), tint = AccentText)
     }

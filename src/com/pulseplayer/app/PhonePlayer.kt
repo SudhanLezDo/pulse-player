@@ -261,8 +261,8 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
     val way = p.turn?.way ?: 1
     val place = Motion.normal<androidx.compose.ui.unit.IntOffset>(); val light = Motion.fade<Float>(); val out = Motion.quickFade<Float>()
     Row(Modifier.fillMaxWidth().safeArea().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Every top button has the same round background as the bottom ones (they looked bare before)
-        Round { Tap(R.drawable.ic_arrow_back, "Back", size = 19.dp) { p.finish() } }
+        // Clean: no backgrounds behind the buttons, top and bottom (the user preferred it; the dark shade keeps them readable)
+        Tap(R.drawable.ic_arrow_back, "Back") { p.finish() }
         // The title, then the buttons placed next to it (Zone.TITLE); the rest of the row pushes the top buttons to the right
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(p.title to p.number, Modifier.weight(1f, fill = false).padding(horizontal = 6.dp), {
@@ -275,12 +275,10 @@ private fun TopAndMiddle(p: PlayerActivity) = Box(Modifier.fillMaxSize().backgro
                 episodeText(name)?.let { Text("  ·  $it", color = Color(0xCCFFFFFF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { remember(Prefs.buttons) { Layout.of(Zone.TITLE) }.forEach { ControlButton(p, it, round = true) } }
+        Row { remember(Prefs.buttons) { Layout.of(Zone.TITLE) }.forEach { ControlButton(p, it, round = false) } }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = true) }
-            Round { Tap(R.drawable.ic_more_vert, "More", size = 19.dp) { p.openPanel(Panel.MORE) } }
-        }
+        remember(Prefs.buttons) { Layout.of(Zone.TOP) }.forEach { ControlButton(p, it, round = false) }
+        Tap(R.drawable.ic_more_vert, "More") { p.openPanel(Panel.MORE) }
     }
     if (!p.buffering || p.turn != null) Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(30.dp), Alignment.CenterVertically) {
         if (p.list.size > 1) Tap(R.drawable.ic_skip_previous, "Previous video", Modifier.pop(1).alpha(if (p.hasPrevious) 1f else 0.35f), 30.dp) { p.skip(-1) }
@@ -306,9 +304,9 @@ private fun Console(p: PlayerActivity, full: Boolean, wide: Boolean) {
         if (p.scrubbing) SeekPreview(p, if (wide) 190.dp else 150.dp, Modifier.padding(horizontal = 44.dp).padding(bottom = 6.dp))
         AnimatedVisibility(full, enter = expandVertically(Motion.normal()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.quick()) + fadeOut(Motion.quickFade())) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                places.getValue(Zone.LEFT).forEach { ControlButton(p, it, round = true) }
+                places.getValue(Zone.LEFT).forEach { ControlButton(p, it, round = false) }
                 Spacer(Modifier.weight(1f))
-                places.getValue(Zone.RIGHT).forEach { ControlButton(p, it, round = true) }
+                places.getValue(Zone.RIGHT).forEach { ControlButton(p, it, round = false) }
             }
         }
         // The seek bar stands alone at the bottom, without a panel around it
