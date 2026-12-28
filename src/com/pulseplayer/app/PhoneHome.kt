@@ -167,9 +167,9 @@ fun PhoneHome(refresh: Int) {
                     places.SaveableStateProvider("$at") { when {
                         data == null || !at.ready -> Box(Modifier.fillMaxSize())
                         t != Tab.SETTINGS && folder is File -> PhoneFolder(folder, data, refresh, { path.removeAt(path.lastIndex) }) { path.add(it) }
-                        t != Tab.SETTINGS && folder is String -> ShowPage(data.series.firstOrNull { it.title == folder }, refresh) { path.removeAt(path.lastIndex) }
-                        t != Tab.SETTINGS && folder is Shelf -> ShelfPage(folder, data, { path.removeAt(path.lastIndex) }) { path.add(it.title) }
-                        t == Tab.WATCH -> Watch(data, refresh, { path.add(it) }) { path.add(it.title) }
+                        t != Tab.SETTINGS && folder is String -> ShowPage(data.series.firstOrNull { it.id == folder }, refresh) { path.removeAt(path.lastIndex) }
+                        t != Tab.SETTINGS && folder is Shelf -> ShelfPage(folder, data, { path.removeAt(path.lastIndex) }) { path.add(it.id) }
+                        t == Tab.WATCH -> Watch(data, refresh, { path.add(it) }) { path.add(it.id) }
                         t == Tab.FOLDERS -> Folders(data) { path.add(it) }
                         s == 1 -> StylePage { style = 0 }
                         s == 2 -> HiddenPage(data) { style = 0 }
@@ -338,8 +338,8 @@ private fun Watch(d: HomeData, refresh: Int, all: (Shelf) -> Unit, show: (Series
         }
         if (quiet && d.series.isNotEmpty()) {
             item(key = "seriesHead") { ShelfHeader(Shelf.SERIES, d.series.size, Prefs.seriesRows, { Prefs.seriesRows = it }, Prefs.seriesWide, { Prefs.seriesWide = it }) { all(Shelf.SERIES) } }
-            if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.title }) { i, s -> PosterSeries(s, Modifier.width(if (Prefs.seriesWide) 220.dp else 132.dp).arrive(i + 1), show) } } }
-            else posters("s", d.series, { it.title }, if (Prefs.seriesWide) wide else columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
+            if (Prefs.seriesRows == 0) item { Swipe { itemsIndexed(d.series, key = { _, s -> s.id }) { i, s -> PosterSeries(s, Modifier.width(if (Prefs.seriesWide) 220.dp else 132.dp).arrive(i + 1), show) } } }
+            else posters("s", d.series, { it.id }, if (Prefs.seriesWide) wide else columns, Prefs.seriesRows) { s, m -> PosterSeries(s, m, show) }
         }
         if (quiet && d.movies.isNotEmpty()) {
             item(key = "moviesHead") { ShelfHeader(Shelf.MOVIES, d.movies.size, Prefs.movieRows, { Prefs.movieRows = it }, Prefs.moviesWide, { Prefs.moviesWide = it }) { all(Shelf.MOVIES) } }
@@ -545,7 +545,7 @@ private fun ShelfPage(kind: Shelf, d: HomeData, back: () -> Unit, show: (Series)
     val wide = wideColumns()
     Page {
         item { BackTitle(kind.label, back) }
-        if (kind == Shelf.SERIES) posters("s", d.series, { it.title }, if (Prefs.seriesWide) wide else columns, 9) { s, m -> PosterSeries(s, m, show) }
+        if (kind == Shelf.SERIES) posters("s", d.series, { it.id }, if (Prefs.seriesWide) wide else columns, 9) { s, m -> PosterSeries(s, m, show) }
         else posters("m", d.movies, { it.path }, if (Prefs.moviesWide) wide else columns, 9) { v, m -> PosterVideo(v, m) }
     }
 }
@@ -583,7 +583,7 @@ class Badges(val rating: String?, val quality: String?, val size: String?, val w
 }
 
 /** How much of a video is watched: 1 when finished, else its place. */
-fun watchedShare(path: String): Float = if (Seen.finished(path)) 1f else Resume.get(path)?.let { if (it.dur > 0) it.pos.toFloat() / it.dur else 0f } ?: 0f
+fun watchedShare(path: String): Float = if (Resume.saved >= 0 && Seen.finished(path)) 1f else Resume.get(path)?.let { if (it.dur > 0) it.pos.toFloat() / it.dur else 0f } ?: 0f
 /** A series: its episodes together (5 of 10 watched, or 10 half watched, is half). */
 fun seriesShare(s: Series): Float = if (s.episodes.isEmpty()) 0f else s.episodes.sumOf { watchedShare(it.path).toDouble() }.toFloat() / s.episodes.size
 /** Wide pictures need fewer side by side. */

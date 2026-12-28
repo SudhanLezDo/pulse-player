@@ -150,7 +150,7 @@ fun TvHome(refresh: Int, settings: Boolean = false) {
                 Place.Hidden -> TvHidden(refresh)
                 Place.Buttons -> TvButtons()
                 is Place.Folder -> TvFolder(place.dir, data, refresh, remote) { stack.add(it) }
-                is Place.Show -> TvShow(data.series.firstOrNull { it.title == place.title }, refresh, remote) { stack.removeAt(stack.lastIndex) }
+                is Place.Show -> TvShow(data.series.firstOrNull { it.id == place.title }, refresh, remote) { stack.removeAt(stack.lastIndex) }
                 is Place.All -> TvAll(place.kind, data, remote) { stack.add(it) }
             } }
         }
@@ -189,7 +189,7 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
     // The same at the other end: Right on the last card unfolds it there
     // The first card there is; a card that had the focus before wins
     val start = remember(d.recent.isEmpty(), d.series.isEmpty(), d.movies.isEmpty(), d.videos.isEmpty()) {
-        when { d.recent.isNotEmpty() -> "r" + d.recent.first().path; d.series.isNotEmpty() -> "s" + d.series.first().title; d.movies.isNotEmpty() -> "m" + d.movies.first().path; d.videos.isNotEmpty() -> "v" + d.videos.first().path; else -> "d" + d.volumes.firstOrNull()?.path }
+        when { d.recent.isNotEmpty() -> "r" + d.recent.first().path; d.series.isNotEmpty() -> "s" + d.series.first().id; d.movies.isNotEmpty() -> "m" + d.movies.first().path; d.videos.isNotEmpty() -> "v" + d.videos.first().path; else -> "d" + d.volumes.firstOrNull()?.path }
     }
     val target = remember(start) { remote.last ?: start }
     LaunchedEffect(target) { remote.focus.requestFocusSafely() }
@@ -266,8 +266,8 @@ private fun TvStart(d: HomeData, remote: Remote, go: (Place) -> Unit) {
                         }, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(episodeText(v.name), "${longTime(r.dur - r.pos)} left", qualityText(v.height), v.folder).joinToString("  ·  "), if (v.name.episode != null || d.movies.any { it.path == v.path }) Triple(v.name.title, v.name.year, v.name.episode != null) else null)) }) { PlayerActivity.open(ctx, r.path) }
                 }
             }
-            if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.title }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
-                TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = m, onHold = { SeriesHold.s = s }, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.title)) }
+            if (d.series.isNotEmpty()) part("Series", d.series, { "s" + it.id }, Prefs.tvSeries, { go(Place.All(Kind.SERIES)) }) { s, m ->
+                TvCard("s" + s.id, remote, target, s.next.path, s.title, s.count, modifier = m, onHold = { SeriesHold.s = s }, onFocus = { light(Spot(s.title, listOfNotNull(if (s.seasons > 1) "${s.seasons} seasons" else null, s.count, sizeText(s.episodes.sumOf { it.size })).joinToString("  ·  "), Triple(s.title, s.year, true))) }) { go(Place.Show(s.id)) }
             }
             if (d.movies.isNotEmpty()) part("Movies", d.movies, { "m" + it.path }, Prefs.tvMovies, { go(Place.All(Kind.MOVIES)) }) { v, m ->
                 TvCard("m" + v.path, remote, target, v.path, v.name.title, listOfNotNull(v.name.year?.toString(), if (v.duration > 0) longTime(v.duration) else null).joinToString("  ·  "), seen(v.path), m, onHold = { remote.menu(v) }, onFocus = { light(Spot(v.name.title, listOfNotNull(v.name.year?.toString(), facts(v)).joinToString("  ·  "), Triple(v.name.title, v.name.year, false))) }) { PlayerActivity.open(ctx, v.path) }
@@ -508,14 +508,14 @@ private fun TvVideo(v: VideoItem, title: String, detail: String, remote: Remote,
 @Composable
 private fun TvAll(kind: Kind, d: HomeData, remote: Remote, go: (Place) -> Unit) {
     val videos = remember(d, kind, Prefs.sortBy, Prefs.sortDown) { Library.sort(if (kind == Kind.MOVIES) d.movies else d.videos) }
-    val start = if (kind == Kind.SERIES) "s" + d.series.firstOrNull()?.title else "v" + videos.firstOrNull()?.path
+    val start = if (kind == Kind.SERIES) "s" + d.series.firstOrNull()?.id else "v" + videos.firstOrNull()?.path
     val target = remember { remote.last ?: start }
     LaunchedEffect(Unit) { remote.focus.requestFocusSafely() }
     TvGrid { n ->
         wide("title") { TvTitle(kind.label, if (kind == Kind.SERIES) "${d.series.size}" else folderLine(videos), kind != Kind.SERIES) }
-        if (kind == Kind.SERIES) items(d.series, key = { it.title }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(1) }) { s ->
-            if (n > 1) TvCard("s" + s.title, remote, target, s.next.path, s.title, s.count, modifier = Modifier.fillMaxWidth(), onHold = { SeriesHold.s = s }) { go(Place.Show(s.title)) }
-            else OptionRow(s.title, s.count, false, if ("s" + s.title == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Show(s.title)) }
+        if (kind == Kind.SERIES) items(d.series, key = { it.id }, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(1) }) { s ->
+            if (n > 1) TvCard("s" + s.id, remote, target, s.next.path, s.title, s.count, modifier = Modifier.fillMaxWidth(), onHold = { SeriesHold.s = s }) { go(Place.Show(s.id)) }
+            else OptionRow(s.title, s.count, false, if ("s" + s.id == target) Modifier.focusRequester(remote.focus) else Modifier) { go(Place.Show(s.id)) }
         } else items(videos, key = { it.path }) { v -> TvVideo(v, if (kind == Kind.MOVIES || n > 1) v.name.title else v.title, if (kind == Kind.MOVIES || n > 1) short(v) else facts(v, true), remote, target, n == 1) }
     }
 }

@@ -138,14 +138,17 @@ object Seen {
 }
 
 /** Episodes of one show, found by their file names. */
-class Series(val title: String, val episodes: List<VideoItem>) {
+/** [version]: set when the same show is there twice in different qualities (or folders): each is its own series, with the same title. */
+class Series(val title: String, val episodes: List<VideoItem>, val version: String? = null) {
+    /** Unique among the series: lists, pages and keys use it; [title] stays the show's name for ratings, posters and statistics. */
+    val id: String get() = title + (version?.let { " · $it" } ?: "")
     /** Where to go on: the episode in progress, else the first one not finished. */
     val next: VideoItem get() = episodes.filter { Resume.get(it.path) != null }.maxByOrNull { Resume.get(it.path)!!.time } ?: episodes.firstOrNull { !Seen.finished(it.path) } ?: episodes.first()
     val year: Int? get() = episodes.firstNotNullOfOrNull { it.name.year } ?: VideoName.parse(episodes.first().path.substringBeforeLast('/').substringAfterLast('/')).year
     /** "5 episodes (3 to 7)" when the first ones are missing, so nobody takes the numbers for a mistake. */
     val count: String get() {
         val n = episodes.mapNotNull { it.name.episode }
-        return "${episodes.size} episodes" + if (seasons <= 1 && n.isNotEmpty() && n.min() > 1) " (${n.min()} to ${n.max()})" else ""
+        return "${episodes.size} episodes" + (if (seasons <= 1 && n.isNotEmpty() && n.min() > 1) " (${n.min()} to ${n.max()})" else "") + (version?.let { " · $it" } ?: "")
     }
     val seasons get() = episodes.mapNotNull { it.name.season }.distinct().size
 }
@@ -199,7 +202,10 @@ object Resume {
         if (pos < 5_000) return // a film that is just opening must not lose its bookmark
         if (pos > dur * 95 / 100) { sp.edit().remove(path).apply(); Seen.finish(path) } // only the end credits are left
         else sp.edit().putString(path, "$pos|$dur|${System.currentTimeMillis()}|$title").apply()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { saved++ }
     }
+    /** Changes at every saved place: the watched % on cards follows it at once (it waited for the next list reload, 2 to 3 s). */
+    var saved by androidx.compose.runtime.mutableIntStateOf(0); private set
 
     fun forget(path: String) = sp.edit().remove(path).apply()
 
@@ -410,8 +416,23 @@ object Library {
     }
 
     fun series(videos: List<VideoItem>): List<Series> = videos.filter { it.name.episode != null }
-        .groupBy { it.name.title.lowercase() }.values.filter { it.size > 1 }
-        .map { g -> Series(g.first().name.title, g.sortedWith(compareBy({ it.name.season }, { it.name.episode }))) }
+        .groupBy { it.name.title.lowercase() }.values.flatMap { versions(it) }.filter { it.second.size > 1 }
+        .map { (v, list) -> Series(list.first().name.title, list.sortedWith(compareBy({ it.name.season }, { it.name.episode })), v) }
+
+    /**
+     * One show can be on the phone twice (the user downloaded it in two qualities): then every episode came twice in one series.
+     * Exact copies (same episode, same size) count once; otherwise each quality (or, at the same quality, each folder) is its own series.
+     */
+    private fun versions(g: List<VideoItem>): List<Pair<String?, List<VideoItem>>> {
+        fun ep(v: VideoItem) = (v.name.season ?: 1) to v.name.episode
+        fun repeats(list: List<VideoItem>) = list.groupBy { ep(it) }.any { it.value.size > 1 }
+        val one = g.distinctBy { Triple(it.name.season ?: 1, it.name.episode, it.size) }
+        if (!repeats(one)) return listOf(null to one)
+        val byQuality = one.groupBy { qualityText(it.height) ?: "" }
+        val key: (VideoItem) -> String = if (byQuality.size > 1 && byQuality.values.none { repeats(it) }) { v -> qualityText(v.height) ?: "" }
+            else { v -> folderName(v.path.substringBeforeLast('/')) }
+        return one.groupBy(key).map { (k, list) -> k.ifEmpty { null } to list }
+    }
 
     /** Folders (only those with videos somewhere inside) and videos. [known] = videos the system has indexed, which makes it quick. */
     fun list(dir: File, known: Set<String> = emptySet()): List<Entry> {

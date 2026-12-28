@@ -1,7 +1,7 @@
 {
-  "versionCode": 44,
-  "versionName": "0.8.5",
+  "versionCode": 45,
+  "versionName": "0.8.6",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "5cca00c5a9ece3faf5bd1dc58ee4dfdb081897e37fd3562f8a113190e2cf63b0",
-  "notes": "New installs show Series and Movies as one row to swipe, with posters and every badge on."
+  "sha256": "a0ec055308e9d266d7420f0096e3385612653c9473b784602b68a98b7fbe877b",
+  "notes": "A series downloaded twice in different qualities shows as two series instead of doubled episodes. The watched % updates as soon as you come back from a film."
 }
