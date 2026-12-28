@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
@@ -103,10 +104,36 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             if (last > 0 && engine?.playing == true && !buffering && !scrubbing && inFront) Stats.add(uri, (now - last).coerceAtMost(1000))
             last = now
             if (++n % 20 == 0) { saveProgress(); Stats.save() }
+            // The countdown of the next episode card ran out (it counts in playing time, so a pause holds it)
+            if (nextShown && Prefs.autoNext && position >= nextAt + 10_000 && engine?.playing == true) playNext()
             if (inBackground && n % 8 == 0) { tellSession(); PlaybackService.update(this@PlayerActivity) } // the time in the notification moves on
             root.postDelayed(this, 250)
         }
     }
+    // ---- skip intro and the next episode
+    /** Intro and credits of this episode, once found (on the phone, from the sound). */
+    var marks by mutableStateOf<Marks?>(null); private set
+    /** The next episode of the same show, or null (a film, the last episode). */
+    var nextEpisode by mutableStateOf<String?>(null); private set
+    var nextCancelled by mutableStateOf(false); private set
+    private var nextFired = false
+    private var doneUri: String? = null
+    val introNow: Boolean get() = marks?.let { it.hasIntro && position >= it.introStart && position < it.introEnd - 1500 } == true
+    /** When the next episode card comes: at the end credits, else 15 s before the end. */
+    val nextAt: Long get() = if (nextEpisode == null || duration < 5 * 60_000 || sleep < 0) -1 else marks?.credits?.takeIf { it > 0 && it < duration - 5_000 } ?: (duration - 15_000)
+    val nextShown: Boolean get() = nextAt > 0 && position >= nextAt && !nextCancelled && !locked
+    fun skipIntro() { marks?.let { engine?.seekTo(it.introEnd); position = it.introEnd } }
+    fun introEndsHere() { Intro.endsHere(uri, position); marks = Intro.saved(uri); toast("Intro end saved for this season") }
+    fun playNext() { if (nextFired) return; nextFired = true; doneUri = uri; Stats.finished(uri); skip(1) }
+    fun cancelNext() { nextCancelled = true }
+    private fun findMarks(path: String, siblings: List<String>) {
+        marks = null; nextCancelled = false; nextFired = false
+        val me = VideoName.parse(File(path).nameWithoutExtension)
+        nextEpisode = siblings.getOrNull(siblings.indexOf(path) + 1)?.takeIf { me.episode != null && VideoName.parse(File(it).nameWithoutExtension).let { n -> n.episode != null && n.title.equals(me.title, true) } }
+        if (me.episode == null || !path.startsWith("/")) return
+        lifecycleScope.launch { val m = withContext(Intro.worker) { runCatching { Intro.scan(path, siblings) }.getOrNull() }; if (uri == path) marks = m }
+    }
+
     private val hide = Runnable { if (screen == Screen.CONTROLS && playing) screen = Screen.HIDDEN }
     private val clearMessage = Runnable { message = null }
     private val clearGauge = Runnable { gauge = null }
@@ -206,6 +233,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         title = if (local) File(path).nameWithoutExtension else displayName(Uri.parse(path))
         list = if (local) Library.siblings(path) else emptyList()
         val at = list.indexOf(path)
+        findMarks(path, list)
         hasPrevious = at > 0
         hasNext = at >= 0 && at < list.lastIndex
         zoom = ZoomStore.get(path)
@@ -287,7 +315,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     private fun saveProgress() {
         val e = engine ?: return
-        if (uri.isNotEmpty() && !e.buffering) Resume.save(uri, title, e.position, e.duration)
+        if (uri.isNotEmpty() && uri == doneUri) Resume.save(uri, title, e.duration, e.duration) // left at the credits for the next episode: watched
+        else if (uri.isNotEmpty() && !e.buffering) Resume.save(uri, title, e.position, e.duration)
     }
 
     // ---- engine events
@@ -335,7 +364,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     override fun onEnded() {
         Resume.save(uri, title, duration, duration)
         Stats.finished(uri)
-        if (sleep < 0) { finish(); return }
+        if (sleep < 0 || nextCancelled) { finish(); return } // Cancel on the next episode card: no next episode at the end either
         if (Prefs.autoNext && hasNext) root.post { skip(1) } else finish()
     }
     /** Automatic: go on in the other way, at the same place, and begin like that next time. */
@@ -718,6 +747,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun back() {
         when {
             locked -> showLock()
+            isTv && screen == Screen.HIDDEN && nextShown -> cancelNext()
             editing -> editSubtitle(false)
             isTv && screen == Screen.PANEL && (panel == Panel.SUB_STYLE || panel == Panel.SUB_SEARCH) -> openPanel(Panel.SUBTITLES)
             isTv && screen == Screen.PANEL && panel == Panel.INFO -> openPanel(Panel.MORE)
@@ -847,6 +877,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
 
     private fun hiddenKey(e: KeyEvent): Boolean {
         when {
+            isOk(e.keyCode) && e.repeatCount == 0 && (introNow || nextShown) -> { if (introNow) skipIntro() else playNext(); okLongPress = true }
             isOk(e.keyCode) -> {
                 if (e.repeatCount == 0) okLongPress = false
                 else if (!okLongPress && e.eventTime - e.downTime > 500) { okLongPress = true; show(Screen.ZOOM) }

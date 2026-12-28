@@ -57,6 +57,9 @@ fun TvPlayer(p: PlayerActivity) {
             if (p.seekTarget != null && p.screen == Screen.HIDDEN) Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(56.dp, 40.dp, 56.dp, 36.dp)
             ) { SeekPreview(p, 170.dp); Track(p.seekTarget!!.toFloat() / p.duration.coerceAtLeast(1), true, style = Prefs.seekStyle) }
+            // Skip intro and the next episode: bottom right while the controls are away; OK takes it, Back turns the next episode down
+            androidx.compose.animation.AnimatedVisibility(p.screen == Screen.HIDDEN && p.introNow && !p.nextShown && p.error == null, Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = 48.dp), enter = Motion.popIn(0.7f), exit = Motion.popOut()) { SkipIntro(p, tv = true) }
+            androidx.compose.animation.AnimatedVisibility(p.screen == Screen.HIDDEN && p.nextShown && p.error == null, Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = 48.dp), enter = Motion.riseIn(), exit = Motion.popOut()) { NextCard(p, tv = true) }
             p.message?.let { Box(Modifier.align(Alignment.TopCenter).padding(top = 32.dp).pop()) { Notice(it) } }
             p.error?.let { TvError(p, it, Modifier.align(Alignment.Center)) }
         }

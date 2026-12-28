@@ -1,7 +1,7 @@
 {
-  "versionCode": 46,
-  "versionName": "0.8.7",
+  "versionCode": 47,
+  "versionName": "0.8.8",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "17cc824456fb3d7fb478f1324fab063abe4a4257a107eb8dd277397bfc3e0920",
-  "notes": "Series and Movies can be shown as a list, with a choice of columns and rows. Series pages show the real poster. Each copy of a show gets the same IMDb rating. More buttons can go at the top of the player, and holding the title shows it in full. New subtitle font, controls hide faster, and the title row lines up."
+  "sha256": "5ecb838106e56fa0d77a742201d29e144a01d6be2c6c5930fe1e6bb9434c3bb9",
+  "notes": "Skip intro: series episodes show a Skip intro button during the intro, found on your phone by matching the theme music between episodes. At the end credits a card counts down to the next episode, with Play now and Cancel."
 }

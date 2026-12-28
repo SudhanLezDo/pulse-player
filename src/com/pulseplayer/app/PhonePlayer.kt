@@ -92,6 +92,11 @@ fun PhonePlayer(p: PlayerActivity) {
                 enter = Motion.controlsIn(14.dp), exit = Motion.controlsOut(10.dp)
             ) { Console(p, full = shown && !p.scrubbing, wide) }
 
+            // Skip intro and the next episode: bottom right, lifted above the controls while they show
+            val lift by animateDpAsState(if (shown) 112.dp else 26.dp, Motion.normal(), label = "offers")
+            val free = !p.locked && !sheet && !p.scrubbing && p.error == null
+            AnimatedVisibility(free && p.introNow && !p.nextShown, Modifier.align(Alignment.BottomEnd).safeArea().padding(end = if (wide) 30.dp else 16.dp, bottom = lift), enter = Motion.popIn(0.7f), exit = Motion.popOut()) { SkipIntro(p) }
+            AnimatedVisibility(free && p.nextShown, Modifier.align(Alignment.BottomEnd).safeArea().padding(end = if (wide) 30.dp else 12.dp, bottom = lift), enter = Motion.riseIn(), exit = Motion.popOut()) { NextCard(p) }
             AnimatedVisibility(p.locked && p.lockShown, Modifier.align(Alignment.BottomCenter).safeArea().padding(bottom = 22.dp), enter = Motion.riseIn(), exit = Motion.popOut()) { SlideToUnlock({ p.showLock() }) { p.lock(false) } }
             AnimatedVisibility(p.holding, Modifier.align(Alignment.TopCenter).safeArea().padding(top = 18.dp), enter = Motion.dropIn(), exit = Motion.liftOut()) {
                 Row(Modifier.pane(CircleShape).padding(16.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
