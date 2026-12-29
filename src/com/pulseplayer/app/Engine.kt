@@ -460,11 +460,11 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
             "osd-level" to "0", "save-position-on-quit" to "no", "sub-fonts-dir" to Fonts.dir.path, "volume-max" to "300",
             "audio-buffer" to "0.4", // with 0.2 the sound ran dry at the first picture on the TV and restarted (a stumble)
             "demuxer-max-bytes" to "48MiB", "demuxer-max-back-bytes" to "16MiB", // a 2 GB TV has little to spare
-            "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes",
-            "audio-spdif" to passThrough(ctx) // Dolby / DTS go untouched to a receiver that takes them (as the TV's own player does)
+            "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes"
+            // No "audio-spdif" here: on the user's TCL with an AVR it stopped every film from playing (0.9.0). Pass-through comes from ExoPlayer
         )
         options.forEach { (k, v) -> mpv.setOptionString(k, v) }
-        android.util.Log.i("PulseSound", "mpv pass-through: " + options["audio-spdif"].orEmpty().ifEmpty { "none" })
+        android.util.Log.i("PulseSound", "mpv decodes the sound; the receiver could take: " + passThrough(ctx).ifEmpty { "none" })
         mpv.init()
         mpv.addObserver(this)
         mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)

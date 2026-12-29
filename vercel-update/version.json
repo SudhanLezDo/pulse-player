@@ -1,7 +1,7 @@
 {
-  "versionCode": 49,
-  "versionName": "0.9.0",
+  "versionCode": 50,
+  "versionName": "0.9.1",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "93eb66ae7297d2620a542b594098243b83c91df85225a5a4d9bd1912f936b7d1",
-  "notes": "Skip intro is far more reliable: a whole season is checked as soon as you open it, short intros count, and ⋮ shows what was found. On TV, Dolby and DTS sound now go straight to your receiver from every film. The first OK on the remote only shows the controls; the next one pauses."
+  "sha256": "2a1f56f3e609e76b0dfcc87f4692cb3d2d83f6e05eafd716539cdd35de81cae6",
+  "notes": "Fixes films not playing with Plays everything on TVs connected to a receiver (0.9.0). For Dolby sound straight to your receiver, use Video decoding: Automatic."
 }
