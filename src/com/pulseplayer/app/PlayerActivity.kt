@@ -306,6 +306,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         if (mpv) balance?.own = { false }
         frost.follow(e, keep = turn != null)
         audioDelaySupported = e.supportsAudioDelay
+        if (zoom.percent > 100f || zoom.mode !in setOf(AspectMode.AUTO, AspectMode.FIT)) e.expectZoom()
         e.open(uri, at, Library.subtitlesFor(this, uri).sortedByDescending { it == newSubtitle })
         if (speed != 1f) e.setSpeed(speed)
         if (boost != 100) e.setBoost(boost)
@@ -876,7 +877,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
             KeyEvent.KEYCODE_MEDIA_NEXT -> if (first) skip(1)
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (first) skip(-1)
             KeyEvent.KEYCODE_CAPTIONS -> if (first) openPanel(Panel.SUBTITLES)
-            KeyEvent.KEYCODE_TV_ZOOM_MODE, KeyEvent.KEYCODE_MENU -> if (first) show(Screen.ZOOM)
+            KeyEvent.KEYCODE_TV_ZOOM_MODE, KeyEvent.KEYCODE_MENU -> if (screen == Screen.ZOOM) return false else if (first) show(Screen.ZOOM) // in Zoom: Reset (zoomKey)
             else -> return false
         }
         return true

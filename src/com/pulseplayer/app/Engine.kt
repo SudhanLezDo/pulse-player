@@ -93,6 +93,8 @@ interface Engine {
     /** Left / right in dB, done by the engine itself. False: it cannot, so the system's sound effects must do it. */
     fun setBalance(db: Float): Boolean = false
     fun place(p: Picture)
+    /** Called before [open] when the film starts zoomed past the screen (a saved size): a TV gets ready to cut the picture. */
+    fun expectZoom() {}
     fun release()
 }
 
@@ -147,9 +149,14 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
             override fun onAudioTrackInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, c: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
                 android.util.Log.i("PulseSound", "exo sound out: encoding " + c.encoding + (if (c.encoding == C.ENCODING_PCM_16BIT || c.encoding == C.ENCODING_PCM_FLOAT) " (decoded here)" else " (passed through)"))
             }
+            // While the picture is cut, the player tells the size only once a frame reached the screen, and the screen waits for the size
+            override fun onVideoInputFormatChanged(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, f: Format, d: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                if (cutting && f.width > 0 && f.height > 0) listener.onVideo(f.width * (if (f.pixelWidthHeightRatio > 0) f.pixelWidthHeightRatio else 1f), f.height.toFloat(), f.frameRate.coerceAtLeast(0f))
+            }
         })
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) switching = false
                 if (failed) return
                 listener.onPlayState()
                 if (state == Player.STATE_ENDED) listener.onEnded()
@@ -157,7 +164,7 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
             override fun onRenderedFirstFrame() { if (texture != null) surface.visibility = android.view.View.GONE; listener.onFirstPicture() } // the new picture is there
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = listener.onPlayState()
             override fun onVideoSizeChanged(v: VideoSize) {
-                if (v.width > 0) listener.onVideo(v.width * v.pixelWidthHeightRatio, v.height.toFloat(), player.videoFormat?.frameRate ?: 0f)
+                if (v.width > 0 && !cutting) listener.onVideo(v.width * v.pixelWidthHeightRatio, v.height.toFloat(), player.videoFormat?.frameRate ?: 0f)
             }
             override fun onCues(g: CueGroup) {
                 real = g.cues
@@ -202,7 +209,8 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
     override val position get() = player.currentPosition
     override val duration get() = player.duration.let { if (it == C.TIME_UNSET) 0 else it }
     override val playing get() = player.playWhenReady && player.playbackState != Player.STATE_ENDED
-    override val buffering get() = player.playbackState == Player.STATE_BUFFERING
+    override val buffering get() = player.playbackState == Player.STATE_BUFFERING && !switching
+    @Volatile private var switching = false
 
     override val tracks: List<Track>
         get() {
@@ -246,6 +254,7 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
         player.prepare()
         player.playWhenReady = true
     }
+
 
     /** Same player, same place, same play or pause: only the list of subtitle files changes. */
     override fun addSubtitle(f: File) {
@@ -308,6 +317,39 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
 
     override var texture: android.view.TextureView? = null; private set
 
+    // TV zoom past the screen. The TCL video hardware squeezes a too-large SurfaceView back into the screen, and drawing through a
+    // TextureView made the film lag (user, 0.9.1). So the graphics chip cuts the middle out of every frame (scale in -1..1 space) and the
+    // SurfaceView stays within the screen: smooth, and the sound still goes to the receiver.
+    @Volatile private var cutX = 1f
+    @Volatile private var cutY = 1f
+    private var cutting = false
+    // Every frame comes out the size of the screen (else the player fits it back into its own shape), with the picture placed in it at
+    // its size: a share of the screen, cut off beyond 1
+    private val cut = object : androidx.media3.effect.MatrixTransformation {
+        override fun configure(inputWidth: Int, inputHeight: Int): androidx.media3.common.util.Size {
+            val (w, h) = cutSize()
+            return androidx.media3.common.util.Size(w, h)
+        }
+        override fun getMatrix(presentationTimeUs: Long) = android.graphics.Matrix().apply { setScale(cutX, cutY) }
+    }
+    /** The frames are made as large as the panel itself (4K on a 4K TV, whose apps run at 1920 × 1080), so zoom stays sharp. */
+    private fun cutSize(): Pair<Int, Int> {
+        val m = ctx.resources.displayMetrics
+        val w = host.width.takeIf { it > 1 } ?: m.widthPixels; val h = host.height.takeIf { it > 1 } ?: m.heightPixels
+        val mode = runCatching { (ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.mode }.getOrNull()
+        val pw = maxOf(mode?.physicalWidth ?: 0, mode?.physicalHeight ?: 0)
+        val k = if (pw > maxOf(w, h)) pw.toFloat() / maxOf(w, h) else 1f
+        return (w * k).toInt() / 2 * 2 to (h * k).toInt() / 2 * 2
+    }
+    private fun startCutting() {
+        val (w, h) = cutSize()
+        surface.holder.setFixedSize(w, h)
+        cutting = true
+        player.setVideoEffects(listOf<androidx.media3.common.Effect>(cut))
+    }
+    override fun expectZoom() { if (tv) startCutting() }
+    private fun hdr() = player.videoFormat?.colorInfo?.colorTransfer.let { it == C.COLOR_TRANSFER_ST2084 || it == C.COLOR_TRANSFER_HLG }
+
     /**
      * Up to the size of the screen the display hardware does the scaling, which costs nothing.
      * A picture larger than the screen must have its edges cut off. The video hardware of TVs (seen on a TCL) ignores that and squeezes
@@ -316,7 +358,22 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
     override fun place(p: Picture) {
         val w = p.w.toInt().coerceAtLeast(2)
         val h = p.h.toInt().coerceAtLeast(2)
-        if (tv && texture == null && (w > p.viewW + 1 || h > p.viewH + 1)) {
+        val past = w > p.viewW + 1 || h > p.viewH + 1
+        if (tv && texture == null && (cutting || (past && !hdr()))) {
+            cutX = p.w / p.viewW; cutY = p.h / p.viewH
+            if (!cutting) {
+                // The effects must be in place before the player is prepared: once per film, at the same place
+                val at = player.currentPosition; val play = player.playWhenReady
+                startCutting()
+                switching = true // quiet: no loader for this restart
+                player.stop(); player.prepare(); player.seekTo(at); player.playWhenReady = play
+            }
+            val sw = p.viewW.toInt().coerceAtLeast(2); val sh = p.viewH.toInt().coerceAtLeast(2)
+            val lp = surface.layoutParams
+            if (lp.width != sw || lp.height != sh) { lp.width = sw; lp.height = sh; surface.layoutParams = lp }
+            return
+        }
+        if (tv && texture == null && past) { // HDR: the cutting cannot keep its colours, so the app draws it as before
             val t = android.view.TextureView(ctx)
             texture = t
             host.addView(t, host.indexOfChild(surface) + 1, FrameLayout.LayoutParams(w, h, android.view.Gravity.CENTER))

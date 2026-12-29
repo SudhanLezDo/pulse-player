@@ -1,7 +1,7 @@
 {
-  "versionCode": 50,
-  "versionName": "0.9.1",
+  "versionCode": 51,
+  "versionName": "0.9.2",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "2a1f56f3e609e76b0dfcc87f4692cb3d2d83f6e05eafd716539cdd35de81cae6",
-  "notes": "Fixes films not playing with Plays everything on TVs connected to a receiver (0.9.0). For Dolby sound straight to your receiver, use Video decoding: Automatic."
+  "sha256": "c552074654c6280ea4854f5da731f657c25444d43bab247a917fd513f56f704d",
+  "notes": "TV: zoom is now smooth and sharp with Video decoding Automatic, so Dolby sound can go straight to your receiver while you zoom. Menu in the zoom panel resets again."
 }
