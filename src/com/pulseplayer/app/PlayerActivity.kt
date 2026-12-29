@@ -116,6 +116,8 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     /** The next episode of the same show, or null (a film, the last episode). */
     var nextEpisode by mutableStateOf<String?>(null); private set
     var nextCancelled by mutableStateOf(false); private set
+    /** null: no episode; false: still looking; true: done (marks may still be empty). */
+    var marksDone by mutableStateOf<Boolean?>(null); private set
     private var nextFired = false
     private var doneUri: String? = null
     val introNow: Boolean get() = marks?.let { it.hasIntro && position >= it.introStart && position < it.introEnd - 1500 } == true
@@ -127,11 +129,16 @@ class PlayerActivity : ComponentActivity(), EngineListener {
     fun playNext() { if (nextFired) return; nextFired = true; doneUri = uri; Stats.finished(uri); skip(1) }
     fun cancelNext() { nextCancelled = true }
     private fun findMarks(path: String, siblings: List<String>) {
-        marks = null; nextCancelled = false; nextFired = false
+        marks = null; nextCancelled = false; nextFired = false; marksDone = null
         val me = VideoName.parse(File(path).nameWithoutExtension)
         nextEpisode = siblings.getOrNull(siblings.indexOf(path) + 1)?.takeIf { me.episode != null && VideoName.parse(File(it).nameWithoutExtension).let { n -> n.episode != null && n.title.equals(me.title, true) } }
         if (me.episode == null || !path.startsWith("/")) return
-        lifecycleScope.launch { val m = withContext(Intro.worker) { runCatching { Intro.scan(path, siblings) }.getOrNull() }; if (uri == path) marks = m }
+        marksDone = false
+        lifecycleScope.launch {
+            val m = withContext(Intro.worker) { runCatching { Intro.scan(path, siblings) }.getOrNull() }
+            if (uri == path) { marks = m; marksDone = true }
+            nextEpisode?.let { Intro.lookAhead(listOf(it), siblings) } // ready when it starts
+        }
     }
 
     private val hide = Runnable { if (screen == Screen.CONTROLS && playing) screen = Screen.HIDDEN }
@@ -840,7 +847,7 @@ class PlayerActivity : ComponentActivity(), EngineListener {
         }
         if (e.action == KeyEvent.ACTION_UP) {
             if (!ownedKeys.remove(code)) return super.dispatchKeyEvent(e)
-            if (isOk(code) && screen == Screen.HIDDEN && !okLongPress) { togglePlay(); show(Screen.CONTROLS) }
+            if (isOk(code) && screen == Screen.HIDDEN && !okLongPress) show(Screen.CONTROLS) // first OK: only the controls; the next one pauses (on the bar)
             return true
         }
         if (e.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(e)

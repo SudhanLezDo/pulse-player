@@ -833,6 +833,7 @@ private fun ShowPage(s: Series?, refresh: Int, back: () -> Unit) {
     if (s == null) { LaunchedEffect(Unit) { back() }; return }
     val next = remember(s, refresh) { s.next }
     val film = rememberFilm(s.title, remember(s) { s.year }, true)
+    LaunchedEffect(s.id) { val paths = s.episodes.map { it.path }; Intro.lookAhead(paths, paths) } // Skip intro ready before the first play
     val (spot, open) = rememberOpener(next.path)
     var choosing by remember { mutableStateOf(false) }
     if (choosing) Sheet("View", { choosing = false }) { leave ->

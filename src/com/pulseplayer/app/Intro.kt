@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.os.Build
 import android.util.LruCache
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import java.io.File
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
@@ -36,10 +37,16 @@ object Intro {
     private const val MS = HOP * 1000.0 / RATE
     private const val HEAD = 10 * 60_000L
     private const val TAIL = 6 * 60_000L
-    private const val VERSION = 2 // 2: Dolby and DTS read through mpv, and dark end credits, so older "nothing found" answers are asked again
+    private const val VERSION = 3 // 3: looser matching (short intros, talking over the music); 2: Dolby and DTS read through mpv, and dark end credits, so older "nothing found" answers are asked again
 
     /** One quiet thread at low priority, so the picture never waits for it. */
     val worker = Executors.newSingleThreadExecutor { r -> Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "intro") }.asCoroutineDispatcher()
+
+    val ahead = Executors.newSingleThreadExecutor { r -> Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "intro-ahead") }.asCoroutineDispatcher()
+    /** Looks at these episodes in the background, one after the other, skipping those already done. */
+    fun lookAhead(paths: List<String>, all: List<String>) {
+        kotlinx.coroutines.CoroutineScope(ahead).launch { paths.forEach { p -> if (raw(p) == null) runCatching { scan(p, all) } } }
+    }
 
     private val prefs by lazy { appContext.getSharedPreferences("intro", 0) }
     private class Print(val start: Long, val hash: IntArray, val loud: BooleanArray)
@@ -91,7 +98,7 @@ object Intro {
             if (m.hasIntro && m.credits > 0) break
             val theirs = raw(other) ?: Marks()
             var t = theirs
-            if (!m.hasIntro) common(head(path), head(other), 12_000, 180_000)?.let { (a, b) -> m = m.copy(introStart = a.first, introEnd = a.last); t = t.copy(introStart = b.first, introEnd = b.last) }
+            if (!m.hasIntro) common(head(path), head(other), 8_000, 180_000)?.let { (a, b) -> m = m.copy(introStart = a.first, introEnd = a.last); t = t.copy(introStart = b.first, introEnd = b.last) }
             if (m.credits < 0) common(tail(path), tail(other), 10_000, TAIL - 20_000)?.let { (a, b) -> m = m.copy(credits = a.first); t = t.copy(credits = b.first) }
             if (t != theirs) save(other, t, tried(other))
         }
@@ -117,15 +124,28 @@ object Intro {
             var start = -1; var last = -1; var good = 0
             var i = i0
             while (i <= i1) {
-                val ok = i < i1 && a.loud[i] && b.loud[i - d] && Integer.bitCount(a.hash[i] xor b.hash[i - d]) <= 10
+                val ok = i < i1 && a.loud[i] && b.loud[i - d] && Integer.bitCount(a.hash[i] xor b.hash[i - d]) <= 11
                 if (ok) { if (start < 0) { start = i; good = 0 }; last = i; good++ }
-                else if (start >= 0 && (i == i1 || i - last > 10)) {
+                else if (start >= 0 && (i == i1 || i - last > 16)) {
                     val len = last - start + 1
-                    if (len > bestLen && good * 10 >= len * 6) { bestLen = len; bestA = start; bestB = start - d }
+                    if (len > bestLen && good * 10 >= len * 5) { bestLen = len; bestA = start; bestB = start - d }
                     start = -1
                 }
                 i++
             }
+        }
+        // Gaps let a stretch run on into its neighbours by chance; its ends are pulled back to where the match is solid again
+        if (bestLen > 0) {
+            val d = bestA - bestB
+            fun same(i: Int) = i >= 0 && i < na && i - d >= 0 && i - d < nb && a.loud[i] && b.loud[i - d] && Integer.bitCount(a.hash[i] xor b.hash[i - d]) <= 11
+            fun solid(from: Int) = (from until from + 8).count { same(it) } >= 6
+            var s = bestA; var e = bestA + bestLen - 8
+            while (s < e && !solid(s)) s++
+            while (e > s && !solid(e)) e--
+            while (s > 0 && same(s - 1)) s-- // and back out to the first frame that matches
+            var last = e + 7
+            while (last > s && !same(last)) last--
+            bestA = s; bestB = s - d; bestLen = last - s + 1
         }
         val ms = (bestLen * MS).toLong()
         log("common best " + ms + " ms at a=" + (a.start + bestA * MS).toLong() + " b=" + (b.start + bestB * MS).toLong())
@@ -284,14 +304,14 @@ object Intro {
                 val stop = System.currentTimeMillis() + 90_000
                 while (!outDone && size < out.size && System.currentTimeMillis() < stop) {
                     if (!inDone) {
-                        val i = codec.dequeueInputBuffer(5_000)
+                        val i = codec.dequeueInputBuffer(1_000)
                         if (i >= 0) {
                             val n = ex.readSampleData(codec.getInputBuffer(i)!!, 0)
                             if (n < 0 || ex.sampleTime > until * 1000) { codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
                             else { codec.queueInputBuffer(i, 0, n, ex.sampleTime, 0); ex.advance() }
                         }
                     }
-                    val o = codec.dequeueOutputBuffer(info, 5_000)
+                    val o = codec.dequeueOutputBuffer(info, 1_000)
                     if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         val f = codec.outputFormat
                         rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)

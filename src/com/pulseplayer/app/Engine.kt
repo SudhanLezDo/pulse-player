@@ -143,6 +143,11 @@ class ExoEngine(private val ctx: Context, private val host: FrameLayout, private
                     .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true
             ).build()
         player.setVideoSurfaceView(surface)
+        player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onAudioTrackInitialized(t: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, c: androidx.media3.exoplayer.audio.AudioSink.AudioTrackConfig) {
+                android.util.Log.i("PulseSound", "exo sound out: encoding " + c.encoding + (if (c.encoding == C.ENCODING_PCM_16BIT || c.encoding == C.ENCODING_PCM_FLOAT) " (decoded here)" else " (passed through)"))
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (failed) return
@@ -409,6 +414,17 @@ private fun fontCache(ctx: Context) = runCatching {
     android.system.Os.setenv("FONTCONFIG_FILE", conf.path, true)
 }
 
+/**
+ * The sound formats the connected receiver or TV takes as they are (HDMI / ARC), in mpv's names. Empty: everything is decoded here.
+ * mpv falls back to decoding by itself when a format is refused after all.
+ */
+@OptIn(UnstableApi::class)
+fun passThrough(ctx: Context): String = runCatching {
+    val caps = androidx.media3.exoplayer.audio.AudioCapabilities.getCapabilities(ctx, androidx.media3.common.AudioAttributes.DEFAULT, null)
+    listOf(C.ENCODING_AC3 to "ac3", C.ENCODING_E_AC3 to "eac3", C.ENCODING_DTS to "dts", C.ENCODING_DTS_HD to "dts-hd", C.ENCODING_DOLBY_TRUEHD to "truehd")
+        .filter { caps.supportsEncoding(it.first) }.joinToString(",") { it.second }
+}.getOrDefault("")
+
 // ---------------------------------------------------------------- mpv: everything the chip cannot open
 
 class MpvEngine(private val ctx: Context, private val host: FrameLayout, private val listener: EngineListener) :
@@ -444,9 +460,11 @@ class MpvEngine(private val ctx: Context, private val host: FrameLayout, private
             "osd-level" to "0", "save-position-on-quit" to "no", "sub-fonts-dir" to Fonts.dir.path, "volume-max" to "300",
             "audio-buffer" to "0.4", // with 0.2 the sound ran dry at the first picture on the TV and restarted (a stumble)
             "demuxer-max-bytes" to "48MiB", "demuxer-max-back-bytes" to "16MiB", // a 2 GB TV has little to spare
-            "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes"
+            "sub-use-margins" to "yes", "sub-ass-force-margins" to "yes",
+            "audio-spdif" to passThrough(ctx) // Dolby / DTS go untouched to a receiver that takes them (as the TV's own player does)
         )
         options.forEach { (k, v) -> mpv.setOptionString(k, v) }
+        android.util.Log.i("PulseSound", "mpv pass-through: " + options["audio-spdif"].orEmpty().ifEmpty { "none" })
         mpv.init()
         mpv.addObserver(this)
         mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)

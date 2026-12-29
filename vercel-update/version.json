@@ -1,7 +1,7 @@
 {
-  "versionCode": 48,
-  "versionName": "0.8.9",
+  "versionCode": 49,
+  "versionName": "0.9.0",
   "apkUrl": "/PulsePlayer.apk",
-  "sha256": "a7a4f61f53b85697cb57324442d6181877be3f683f5b07e07dad12823ee11d15",
-  "notes": "Skip intro now works with Dolby and DTS sound too, using the app's own decoders. The next episode card comes when the end credits start, found from their music or from names on a black screen."
+  "sha256": "93eb66ae7297d2620a542b594098243b83c91df85225a5a4d9bd1912f936b7d1",
+  "notes": "Skip intro is far more reliable: a whole season is checked as soon as you open it, short intros count, and ⋮ shows what was found. On TV, Dolby and DTS sound now go straight to your receiver from every film. The first OK on the remote only shows the controls; the next one pauses."
 }

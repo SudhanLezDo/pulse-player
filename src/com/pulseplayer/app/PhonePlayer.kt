@@ -545,6 +545,19 @@ private fun ColumnScope.Sheet(p: PlayerActivity, panel: Panel) {
                 }
             }
             Panel.MORE -> item {
+                // What Skip intro found in this episode, so it is clear whether it works
+                p.marksDone?.let { done ->
+                    val m = p.marks
+                    val text = when {
+                        !done -> "Looking for the intro…"
+                        m == null || (!m.hasIntro && m.credits < 0) -> "No intro found in this episode"
+                        else -> listOfNotNull(if (m.hasIntro) "Skip intro " + formatTime(m.introStart) + " – " + formatTime(m.introEnd) else "No intro", if (m.credits > 0) "Credits " + formatTime(m.credits) else null).joinToString("  ·  ")
+                    }
+                    Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.ic_skip_next), null, Modifier.size(18.dp), tint = Color(0xB3FFFFFF))
+                        Text(text, Modifier.padding(start = 8.dp), color = Color(0xB3FFFFFF), fontSize = 13.sp)
+                    }
+                }
                 // Buttons that were moved out of the player; speed and sleep timer are below anyway
                 val rest = (TopSpill.list + Layout.of(Zone.MENU)).distinct().filter { it != Control.SPEED && it != Control.SLEEP && it != Control.CLOCK && usable(p, it) }
                 if (rest.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(Modifier.padding(bottom = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
