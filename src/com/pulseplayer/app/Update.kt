@@ -68,7 +68,9 @@ object Update {
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
             ctx.startActivity(
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // CLEAR_TASK: the installer leaves a hidden window behind after an update; reopening that old task swallowed the
+                    // next install (on a TCL TV the first tap showed nothing, the second worked)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
